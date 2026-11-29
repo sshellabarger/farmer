@@ -93,6 +93,13 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
   if (!farmDoc.exists || !farm?.square_vendor_id) return { error: 'farm_not_linked', message: 'That farm is not set up in Square yet.' };
   if (!buyerDoc.exists || !buyer?.square_customer_id) return { error: 'buyer_not_linked', message: 'That buyer is not set up as a customer in Square yet. An admin needs to link it.' };
 
+  // Test records (production test runs): a test farm and a test buyer only
+  // trade with each other, and their orders are tagged so the payout skips them.
+  const isTest = farm.is_test === true || buyer.is_test === true;
+  if (isTest && !(farm.is_test === true && buyer.is_test === true)) {
+    return { error: 'test_record_mix', message: 'A test farm or test buyer can only order with another test record.' };
+  }
+
   // Wholesale buyers are tax exempt: no order until a verified certificate is on file and current.
   const tax = checkTaxExempt(buyer.tax_exempt);
   if (!tax.ok) return { error: `tax_certificate_${tax.reason}`, message: tax.message };
@@ -136,8 +143,8 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
   const order = await createWholesaleOrder(env, {
     customerId: buyer.square_customer_id,
     buyerName: buyer.name,
-    orderNumber: `ORD-${Date.now().toString(36).toUpperCase()}`,
-    metadata: { farm_id: farmId, buyer_id: buyerId },
+    orderNumber: `${isTest ? 'TEST' : 'ORD'}-${Date.now().toString(36).toUpperCase()}`,
+    metadata: { farm_id: farmId, buyer_id: buyerId, ...(isTest ? { test: 'true' } : {}) },
     lines: [...wanted].map(([variationId, quantity]) => ({ variationId, quantity })),
     at,
     note: input.notes ? String(input.notes) : undefined,
@@ -159,6 +166,7 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
     fees: fees.apply,
     fees_skipped: fees.skipped,
     tax: { status: buyer.tax_exempt.status, certificate_type: tax.certificate_type },
+    ...(isTest ? { is_test: true } : {}),
     created_at: now,
   });
   // The blanket certificate stays current while the buyer keeps ordering.

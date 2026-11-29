@@ -1,7 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Env } from '../config/env.js';
 import { feeAmount, type FeeSnapshot } from './fees.js';
-import { isFarmLinkOrder, settleIfPaid } from './order-notify.js';
+import { isFarmLinkOrder, isTestOrder, settleIfPaid } from './order-notify.js';
 import { orderPaid, searchOrders, searchOrdersByTime, type SquareOrder } from './square.js';
 import { payoutWeek } from '../utils/central-time.js';
 
@@ -22,6 +22,8 @@ import { payoutWeek } from '../utils/central-time.js';
  *
  * Refunds issued during the week are listed for staff to decide (deduct from
  * the farm, or SJCA absorbs it). Nothing is deducted for them automatically.
+ *
+ * Orders from a production test run (metadata test=true) are never paid out.
  */
 
 export interface PayoutFee { name: string; amount: number }
@@ -94,24 +96,39 @@ export function payoutForOrder(order: SquareOrder, terms: { fees?: FeeSnapshot[]
   };
 }
 
+export interface PayoutOptions {
+  /** false = a trial run: nothing is saved and no order is closed in Square. Default true. */
+  save?: boolean;
+  /** Which orders count: real ones (default) or only test-run orders (trial runs only). */
+  orders?: 'live' | 'test';
+}
+
 /**
  * Build (or rebuild) the payout run for the week before `run`'s Tuesday and
  * save it to `payout_runs/{pay_day}`. Rebuilding gives the same result for a
  * closed week, so a repeat run is harmless.
  */
-export async function buildWeeklyPayout(db: Firestore, env: Env, run: Date = new Date()): Promise<PayoutRun> {
+export async function buildWeeklyPayout(db: Firestore, env: Env, run: Date = new Date(), opts: PayoutOptions = {}): Promise<PayoutRun> {
+  const save = opts.save ?? true;
+  const wantTest = opts.orders === 'test';
+  if (save && wantTest) throw new Error('A payout of test orders can only be a trial run (save: false).');
+  const counts = (o: SquareOrder) => isFarmLinkOrder(o) && isTestOrder(o) === wantTest;
+
   const week = payoutWeek(run);
   const ref = db.collection('payout_runs').doc(week.payDay);
   const existing = (await ref.get()).data() as PayoutRun | undefined;
-  if (existing && existing.status !== 'draft') return existing;
+  if (save && existing && existing.status !== 'draft') return existing;
 
   // Paid orders that were already picked up but never closed in Square (a
-  // missed webhook) are closed first, so they land in a week.
-  for (const open of await searchOrders(env, { states: ['OPEN'] })) {
-    if (isFarmLinkOrder(open) && orderPaid(open) && open.metadata?.picked_up_at) await settleIfPaid(env, open);
+  // missed webhook) are closed first, so they land in a week. A trial run
+  // changes nothing in Square, so it skips this.
+  if (save) {
+    for (const open of await searchOrders(env, { states: ['OPEN'] })) {
+      if (isFarmLinkOrder(open) && orderPaid(open) && open.metadata?.picked_up_at) await settleIfPaid(env, open);
+    }
   }
 
-  const completed = (await searchOrdersByTime(env, 'closed_at', week.start, week.end)).filter(isFarmLinkOrder);
+  const completed = (await searchOrdersByTime(env, 'closed_at', week.start, week.end)).filter(counts);
   const byFarm = new Map<string, PayoutOrder[]>();
   const missingTerms: string[] = [];
   for (const order of completed) {
@@ -133,7 +150,7 @@ export async function buildWeeklyPayout(db: Firestore, env: Env, run: Date = new
 
   // Refunds made this week on FarmLink orders, whenever the order closed.
   const refunds: RefundForReview[] = [];
-  for (const order of (await searchOrdersByTime(env, 'updated_at', week.start, week.end)).filter(isFarmLinkOrder)) {
+  for (const order of (await searchOrdersByTime(env, 'updated_at', week.start, week.end)).filter(counts)) {
     for (const r of order.refunds ?? []) {
       const when = r.created_at ? new Date(r.created_at) : null;
       if (!when || when < week.start || when >= week.end) continue;
@@ -161,6 +178,6 @@ export async function buildWeeklyPayout(db: Firestore, env: Env, run: Date = new
     status: 'draft',
     generated_at: new Date(),
   };
-  await ref.set(result);
+  if (save) await ref.set(result);
   return result;
 }

@@ -1,7 +1,7 @@
 // The send guard (handoff 05 #1): outside NODE_ENV=production + ALLOW_REAL_SENDS=true
 // no provider may be contacted. v1 had no guard, so dev and tests could text real people.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { realSendsAllowed } from '../src/config/send-guard.js';
+import { onSendAllowlist, realSendsAllowed } from '../src/config/send-guard.js';
 import { sendSms as voipmsSend } from '../src/services/voipms.js';
 import { sendSms as telnyxSend } from '../src/services/telnyx.js';
 import { sendWhatsApp, sendWhatsAppTemplate } from '../src/services/whatsapp.js';
@@ -77,5 +77,27 @@ describe('send guard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await sendEmail({ env: env({ NODE_ENV: 'production', ALLOW_REAL_SENDS: 'true' }), to: 'someone@example.test', subject: 's', message: 'm' });
     expect(resendSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('matches the allowlist on phone digits, email and id', () => {
+    const list = { SEND_ALLOWLIST: '(555) 555-0100, Me@Example.test, user-1' };
+    expect(onSendAllowlist(list, '+15555550100')).toBe(true);
+    expect(onSendAllowlist(list, '5555550100')).toBe(true);
+    expect(onSendAllowlist(list, 'me@example.test')).toBe(true);
+    expect(onSendAllowlist(list, 'user-1')).toBe(true);
+    expect(onSendAllowlist(list, '+15555550199')).toBe(false);
+    expect(onSendAllowlist(list, 'other@example.test')).toBe(false);
+    expect(onSendAllowlist({ SEND_ALLOWLIST: '' }, '+15555550199')).toBe(true);
+  });
+
+  it('with an allowlist, sends only to listed recipients', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: 'success', sms: 42 }), text: async () => '' });
+    const e = env({ NODE_ENV: 'production', ALLOW_REAL_SENDS: 'true', SEND_ALLOWLIST: to });
+    expect(await voipmsSend({ env: e, to: '+15555550199', body: 'hi' })).toMatch(/^simulated-/);
+    await sendEmail({ env: e, to: 'someone@example.test', subject: 's', message: 'm' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resendSend).not.toHaveBeenCalled();
+    await voipmsSend({ env: e, to, body: 'hi' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

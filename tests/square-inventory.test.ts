@@ -41,6 +41,7 @@ const existingItem = (price = 400) => ({
   type: 'ITEM', id: 'ITEM1',
   item_data: {
     name: 'Test Farm - Tomatoes',
+    categories: [{ id: 'CAT1' }],
     variations: [{
       id: 'VAR1', version: 7,
       item_variation_data: {
@@ -133,6 +134,15 @@ describe('square inventory', () => {
 
   it('asks for a price before creating a new item, and writes nothing', async () => {
     const res: any = await inventoryAdd({ product: 'Okra', quantity: 5, unit: 'lb' }, { db: fakeDb(), env, userId: 'u1', phone: 'x' });
+    expect(res.needs_price).toBe(true);
+    expect(paths()).toEqual(['/v2/catalog/search-catalog-items']);
+  });
+
+  it('searches only the Wholesale category and ignores a store item with the same name', async () => {
+    const storeItem = { ...existingItem(), id: 'STORE1', item_data: { ...existingItem().item_data, categories: [{ id: 'STORE_CAT' }] } };
+    catalogItems = [storeItem];
+    const res: any = await inventoryAdd({ product: 'Tomatoes', quantity: 5, unit: 'lb' }, { db: fakeDb(), env, userId: 'u1', phone: 'x' });
+    expect(calls[0].body.category_ids).toEqual(['CAT1']);
     expect(res.needs_price).toBe(true);
     expect(paths()).toEqual(['/v2/catalog/search-catalog-items']);
   });

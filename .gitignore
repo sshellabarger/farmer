@@ -15,6 +15,9 @@ web/node_modules/
 .env.*
 !.env.example
 
+# Production test run state (src/db/prod-wholesale-check.ts)
+.prodtest-state.json
+
 # Local Firestore emulator data
 .emulator-data/
 firestore-debug.log

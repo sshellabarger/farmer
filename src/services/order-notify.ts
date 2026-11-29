@@ -39,6 +39,11 @@ export function isFarmLinkOrder(order: SquareOrder): boolean {
   return !!order.metadata?.farm_id && !!order.metadata?.buyer_id;
 }
 
+/** Orders placed by a production test run (test farm and test buyer). */
+export function isTestOrder(order: SquareOrder): boolean {
+  return order.metadata?.test === 'true';
+}
+
 /** Once paid and picked up, close the Square pickup so the order completes. Best-effort. */
 export async function settleIfPaid(env: Env, order: SquareOrder): Promise<SquareOrder> {
   const f = order.fulfillments?.[0]?.state;

@@ -13,6 +13,10 @@ const envSchema = z.object({
   // NODE_ENV=production AND this is 'true'. Set it in the deploy-time env file
   // only, never in .env. See src/config/send-guard.ts.
   ALLOW_REAL_SENDS: z.enum(['true', 'false']).default('false'),
+  // Optional allowlist for test runs against production (comma separated phone
+  // numbers, email addresses or user ids). When set, a real send goes out only
+  // to a listed recipient; everyone else is simulated. Blank = no allowlist.
+  SEND_ALLOWLIST: z.string().default(''),
 
   // SMS Provider: telnyx | voipms | whatsapp
   SMS_PROVIDER: z.enum(['telnyx', 'voipms', 'whatsapp']).default('telnyx'),

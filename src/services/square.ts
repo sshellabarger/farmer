@@ -104,9 +104,12 @@ export function itemName(farmName: string, productName: string): string {
 
 const toCents = (dollars: number) => Math.round(dollars * 100);
 
-function toFarmItem(item: SquareItem, farmName: string, vendorId: string): FarmItem | null {
+function toFarmItem(item: SquareItem, farmName: string, vendorId: string, categoryId = ''): FarmItem | null {
   const prefix = `${farmName} - `.toLowerCase();
   if (item.item_data.is_archived) return null;
+  // Wholesale items share the store location, so only items in the Wholesale
+  // category count. A store item with a matching name is never a listing.
+  if (categoryId && !(item.item_data.categories ?? []).some((c) => c.id === categoryId)) return null;
   if (!item.item_data.name.toLowerCase().startsWith(prefix)) return null;
   const variation = item.item_data.variations?.find((v) =>
     v.item_variation_data.item_variation_vendor_infos?.some((i) => i.item_variation_vendor_info_data?.vendor_id === vendorId),
@@ -126,7 +129,8 @@ function toFarmItem(item: SquareItem, farmName: string, vendorId: string): FarmI
 
 /**
  * A farm's items: name starts "<Farm> - " AND the variation's vendor is the
- * farm. SearchCatalogItems has no vendor filter, so the vendor check is ours.
+ * farm AND (when SQUARE_CATEGORY_ID is set) the item is in the Wholesale
+ * category. SearchCatalogItems has no vendor filter, so the vendor check is ours.
  */
 export async function listFarmItems(env: SquareEnv, farm: { name: string; vendorId: string }, search?: string): Promise<FarmItem[]> {
   const out: FarmItem[] = [];
@@ -135,11 +139,12 @@ export async function listFarmItems(env: SquareEnv, farm: { name: string; vendor
     const page = await squareRequest<{ items?: SquareItem[]; cursor?: string }>(env, 'POST', '/v2/catalog/search-catalog-items', {
       text_filter: search ? `${farm.name} ${search}` : farm.name,
       archived_state: 'ARCHIVED_STATE_NOT_ARCHIVED',
+      ...(env.SQUARE_CATEGORY_ID ? { category_ids: [env.SQUARE_CATEGORY_ID] } : {}),
       limit: 100,
       ...(cursor ? { cursor } : {}),
     });
     for (const item of page.items ?? []) {
-      const fi = toFarmItem(item, farm.name, farm.vendorId);
+      const fi = toFarmItem(item, farm.name, farm.vendorId, env.SQUARE_CATEGORY_ID);
       if (fi) out.push(fi);
     }
     cursor = page.cursor || undefined;
@@ -228,8 +233,8 @@ export async function createFarmItem(
   args: { farmName: string; vendorId: string; productName: string; price: number; unitId: string; key: string },
 ): Promise<FarmItem> {
   if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the depot) is not set');
-  // Wholesale items exist only at the depot/wholesale location, so they never
-  // appear on another location's register.
+  // Wholesale items exist only at SQUARE_LOCATION_ID (now the Little Farm Stop
+  // location) and, when SQUARE_CATEGORY_ID is set, in the Wholesale category.
   const presence = { present_at_all_locations: false, present_at_location_ids: [env.SQUARE_LOCATION_ID] };
   const res = await squareRequest<{ catalog_object: SquareItem }>(env, 'POST', '/v2/catalog/object', {
     idempotency_key: idempotencyKey('item', args.key),
@@ -399,7 +404,7 @@ export interface SquareOrder {
 export interface OrderAddress { street: string; city: string; state: string; zip: string }
 
 /**
- * Create a wholesale order at the wholesale location: a PICKUP at the depot or
+ * Create a wholesale order at SQUARE_LOCATION_ID: a PICKUP at the depot or
  * a DELIVERY to the buyer.
  *
  * Tax (wholesale buyers are exempt): the order carries no catalog taxes and
@@ -417,7 +422,7 @@ export async function createWholesaleOrder(
     serviceCharges?: Array<Record<string, unknown>>; taxes?: Array<Record<string, unknown>>; blockTaxIds?: string[];
   },
 ): Promise<SquareOrder> {
-  if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the wholesale location) is not set');
+  if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the location wholesale runs in) is not set');
   if (args.fulfillment === 'delivery' && !args.address) throw new Error('A delivery order needs the buyer address');
   const note = args.note ? { note: args.note.slice(0, 500) } : {};
   const recipient = { customer_id: args.customerId, display_name: args.buyerName };
@@ -536,7 +541,7 @@ export async function searchOrdersByTime(
   end: Date,
   states: Array<SquareOrder['state']> = ['COMPLETED'],
 ): Promise<SquareOrder[]> {
-  if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the wholesale location) is not set');
+  if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the location wholesale runs in) is not set');
   const out: SquareOrder[] = [];
   let cursor: string | undefined;
   do {

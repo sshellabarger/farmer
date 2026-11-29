@@ -154,3 +154,51 @@ describe('weekly payout run', () => {
     expect((await buildWeeklyPayout(db, env, new Date('2026-12-01T14:00:00Z'))).farms).toEqual([]);
   });
 });
+
+describe('payout and production test orders', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const setup = () => {
+    const store = new Map<string, Record<string, unknown>>([['farms/f1', { name: 'Test Farm' }], ['farms/ft', { name: 'FarmLink Test Farm' }]]);
+    const db = { collection: (name: string) => ({ doc: (id: string) => ({
+      get: async () => ({ exists: store.has(`${name}/${id}`), data: () => store.get(`${name}/${id}`) }),
+      set: async (d: Record<string, unknown>) => { store.set(`${name}/${id}`, d); },
+    }) }) } as unknown as FirebaseFirestore.Firestore;
+    const searches: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      const f = JSON.parse(init.body).query.filter;
+      searches.push(f);
+      const orders = f.date_time_filter?.closed_at
+        ? [sqOrder(), sqOrder({ id: 'T1', reference_id: 'TEST-1', metadata: { farm_id: 'ft', buyer_id: 'bt', test: 'true' } })]
+        : [];
+      return { ok: true, status: 200, json: async () => ({ orders }) };
+    }));
+    const env = { NODE_ENV: 'test', SQUARE_ACCESS_TOKEN: 't', SQUARE_ENVIRONMENT: 'sandbox', SQUARE_LOCATION_ID: 'WHOLESALE' } as Env;
+    return { store, db, env, searches };
+  };
+  const when = new Date('2026-12-01T14:00:00Z');
+
+  it('leaves test orders out of the real payout', async () => {
+    const { db, env } = setup();
+    const run = await buildWeeklyPayout(db, env, when);
+    expect(run.farms.map((f) => f.farm_name)).toEqual(['Test Farm']);
+    expect(run.orders_without_terms).not.toContain('TEST-1');
+  });
+
+  it('a trial run saves nothing and closes nothing in Square', async () => {
+    const { db, env, store, searches } = setup();
+    const run = await buildWeeklyPayout(db, env, when, { save: false });
+    expect(run.farms).toHaveLength(1);
+    expect(store.has('payout_runs/2026-12-01')).toBe(false);
+    expect(searches.some((f) => f.state_filter?.states?.includes('OPEN'))).toBe(false);
+  });
+
+  it('a test trial run shows only test orders, and can never be saved', async () => {
+    const { db, env, store } = setup();
+    const run = await buildWeeklyPayout(db, env, when, { save: false, orders: 'test' });
+    expect(run.farms.map((f) => f.farm_name)).toEqual(['FarmLink Test Farm']);
+    expect(run.farms[0].orders[0].order_number).toBe('TEST-1');
+    await expect(buildWeeklyPayout(db, env, when, { orders: 'test' })).rejects.toThrow(/trial run/);
+    expect(store.has('payout_runs/2026-12-01')).toBe(false);
+  });
+});

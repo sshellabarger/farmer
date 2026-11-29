@@ -14,6 +14,7 @@
     "start": "node dist/server.js",
     "seed": "FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 tsx src/db/seed-dev.ts",
     "sandbox:wholesale": "FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 tsx src/db/sandbox-wholesale-check.ts",
+    "prod:wholesale": "NODE_ENV=production tsx --env-file=.env.prodtest src/db/prod-wholesale-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
