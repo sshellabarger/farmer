@@ -4,6 +4,7 @@ import { signJwt, verifyJwt } from '../utils/jwt.js';
 import { sendOtp, verifyOtp } from '../services/otp.js';
 import { MARKET_TYPES } from '../types/schema.js';
 import { v4 as uuid } from 'uuid';
+import { ensureBuyerCustomer, ensureFarmVendor } from '../services/square-accounts.js';
 
 export async function authRoutes(app: FastifyInstance) {
   // Signup
@@ -73,6 +74,12 @@ export async function authRoutes(app: FastifyInstance) {
       };
       await app.db.collection('farms').doc(farmId).set(farmData);
       farm = { id: farmId, name: data.businessName };
+      // Link the farm to a Square vendor now; if Square fails, listing stock retries it.
+      try {
+        await ensureFarmVendor(app.db, app.env, farmId, farmData);
+      } catch (err) {
+        app.log.error({ err, farmId }, 'Square vendor setup failed at signup');
+      }
     } else {
       const marketId = uuid();
       const marketData = {
@@ -90,6 +97,12 @@ export async function authRoutes(app: FastifyInstance) {
       };
       await app.db.collection('markets').doc(marketId).set(marketData);
       market = { id: marketId, name: data.businessName };
+      // Link the buyer to a Square customer now; if Square fails, the first order retries it.
+      try {
+        await ensureBuyerCustomer(app.db, app.env, marketId, marketData);
+      } catch (err) {
+        app.log.error({ err, marketId }, 'Square customer setup failed at signup');
+      }
     }
 
     try {

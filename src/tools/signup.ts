@@ -1,8 +1,9 @@
 import type { ToolContext } from './index.js';
 import { v4 as uuid } from 'uuid';
+import { ensureBuyerCustomer, ensureFarmVendor } from '../services/square-accounts.js';
 
 export async function userSignup(input: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
-  const { db, phone } = ctx;
+  const { db, env, phone } = ctx;
 
   const name = input.name as string;
   const role = input.role as 'farmer' | 'market' | 'both';
@@ -38,6 +39,12 @@ export async function userSignup(input: Record<string, unknown>, ctx: ToolContex
       created_at: new Date(), updated_at: new Date(),
     });
     result.farm = { id: farmId, name: farmName };
+    // Link to a Square vendor now; if Square fails, listing stock retries it.
+    try {
+      await ensureFarmVendor(db, env, farmId);
+    } catch (err) {
+      console.error('Square vendor setup failed at signup', farmId, err);
+    }
   }
 
   if (role === 'market' || role === 'both') {
@@ -47,6 +54,12 @@ export async function userSignup(input: Record<string, unknown>, ctx: ToolContex
       active: true, contacts: [], created_at: new Date(), updated_at: new Date(),
     });
     result.market = { id: marketId, name: marketName };
+    // Link to a Square customer now; if Square fails, the first order retries it.
+    try {
+      await ensureBuyerCustomer(db, env, marketId);
+    } catch (err) {
+      console.error('Square customer setup failed at signup', marketId, err);
+    }
   }
 
   // Take ownership of existing conversation

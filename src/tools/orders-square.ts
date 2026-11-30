@@ -7,6 +7,7 @@ import {
   cancelInvoice, committedQuantities, createAndPublishInvoice, createWholesaleOrder, getInvoice, getOrder, getStockCounts,
   listFarmItems, orderPaid, searchOrders, updateOrder, type FulfillmentState, type OrderAddress, type SquareInvoice, type SquareOrder,
 } from '../services/square.js';
+import { ensureBuyerCustomer, ensureFarmVendor } from '../services/square-accounts.js';
 import { feeTaxes, loadFeeRules, selectRules, serviceChargesFor, splitIds, type FeeSnapshot, type Fulfillment } from '../services/fees.js';
 import { checkTaxExempt } from '../services/tax-exempt.js';
 import { centralDay } from '../utils/central-time.js';
@@ -90,8 +91,17 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
   const [farmDoc, buyerDoc] = await Promise.all([db.collection('farms').doc(farmId).get(), db.collection('markets').doc(buyerId).get()]);
   const farm = farmDoc.data();
   const buyer = buyerDoc.data();
-  if (!farmDoc.exists || !farm?.square_vendor_id) return { error: 'farm_not_linked', message: 'That farm is not set up in Square yet.' };
-  if (!buyerDoc.exists || !buyer?.square_customer_id) return { error: 'buyer_not_linked', message: 'That buyer is not set up as a customer in Square yet. An admin needs to link it.' };
+  if (!farmDoc.exists || !farm) return { error: 'farm_not_found', message: 'That farm was not found.' };
+  if (!buyerDoc.exists || !buyer) return { error: 'buyer_not_found', message: 'That buyer was not found.' };
+  // Accounts that signed up before Square setup, or whose setup failed, get linked here.
+  if (!farm.square_vendor_id) {
+    try { farm.square_vendor_id = await ensureFarmVendor(db, env, farmId, farm); } catch (err) { console.error('Square vendor setup failed', farmId, err); }
+    if (!farm.square_vendor_id) return { error: 'farm_not_linked', message: 'That farm is not set up in Square yet.' };
+  }
+  if (!buyer.square_customer_id) {
+    try { buyer.square_customer_id = await ensureBuyerCustomer(db, env, buyerId, buyer); } catch (err) { console.error('Square customer setup failed', buyerId, err); }
+    if (!buyer.square_customer_id) return { error: 'buyer_not_linked', message: 'That buyer could not be set up as a customer in Square yet. A FarmLink admin needs to check it.' };
+  }
 
   // Test records (production test runs): a test farm and a test buyer only
   // trade with each other, and their orders are tagged so the payout skips them.

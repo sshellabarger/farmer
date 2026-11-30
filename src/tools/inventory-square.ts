@@ -5,6 +5,7 @@ import {
   committedQuantities, createFarmItem, findFarmItem, getStockCounts, idempotencyKey, listFarmItems, listUnits,
   receiveStock, resolveUnitId, setVariationPrice, unitLabel,
 } from '../services/square.js';
+import { ensureFarmVendor } from '../services/square-accounts.js';
 
 /**
  * Square-backed inventory tools (handoff 04, build step 3).
@@ -32,9 +33,20 @@ export async function squareInventoryAdd(input: Record<string, unknown>, ctx: To
 
   const farmSnap = await db.collection('farms').where('user_id', '==', userId).limit(1).get();
   if (farmSnap.empty) throw new Error('No farm found for this user');
-  const farm = linked(farmSnap.docs[0].id, farmSnap.docs[0].data());
+  const farmDoc = farmSnap.docs[0];
+  let farm = linked(farmDoc.id, farmDoc.data());
   if (!farm) {
-    return { error: 'farm_not_linked', message: 'This farm is not set up as a vendor in Square yet. An admin needs to link it before stock can be listed.' };
+    // Farms that signed up before Square setup, or whose setup failed, get linked here.
+    let vendorId: string | null = null;
+    try {
+      vendorId = await ensureFarmVendor(db, env, farmDoc.id, farmDoc.data());
+    } catch (err) {
+      console.error('Square vendor setup failed', farmDoc.id, err);
+    }
+    if (!vendorId) {
+      return { error: 'farm_not_linked', message: 'This farm could not be set up as a vendor in Square yet. A FarmLink admin needs to check it before stock can be listed.' };
+    }
+    farm = { id: farmDoc.id, name: farmDoc.data().name, vendorId };
   }
 
   const productName = String(input.product).trim();

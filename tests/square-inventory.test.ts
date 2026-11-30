@@ -56,16 +56,19 @@ const lbUnit = { id: 'UNIT_LB', measurement_unit_data: { measurement_unit: { wei
 describe('square inventory', () => {
   let calls: Array<{ url: string; body: any }>;
   let catalogItems: unknown[];
+  let vendorMatches: unknown[];
 
   beforeEach(() => {
     calls = [];
     catalogItems = [];
+    vendorMatches = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body?: string; headers: Record<string, string> }) => {
       const body = init.body ? JSON.parse(init.body) : undefined;
       calls.push({ url, body });
       const path = new URL(url).pathname;
       let json: unknown = {};
       if (path === '/v2/catalog/search-catalog-items') json = { items: catalogItems };
+      else if (path === '/v2/vendors/search') json = { vendors: vendorMatches };
       else if (path === '/v2/catalog/search') json = { objects: [lbUnit] };
       else if (path === '/v2/catalog/object' && body.object.type === 'ITEM') {
         const v = body.object.item_data.variations[0];
@@ -147,10 +150,11 @@ describe('square inventory', () => {
     expect(paths()).toEqual(['/v2/catalog/search-catalog-items']);
   });
 
-  it('refuses a farm that is not linked to a Square vendor, without calling Square', async () => {
+  it('refuses a farm that cannot be linked to a Square vendor, without writing to Square', async () => {
+    vendorMatches = [{ id: 'VA', name: 'Test Farm' }, { id: 'VB', name: 'Test Farm' }];
     const res: any = await inventoryAdd({ product: 'Okra', quantity: 5, unit: 'lb', price: 3 }, { db: fakeDb({ user_id: 'u1', name: 'Test Farm' }), env, userId: 'u1', phone: 'x' });
     expect(res.error).toBe('farm_not_linked');
-    expect(calls).toHaveLength(0);
+    expect(paths()).toEqual(['/v2/vendors/search']);
   });
 
   it('sends identical idempotency keys when the same inbound message is retried', async () => {
