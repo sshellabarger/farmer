@@ -2,6 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { verifyJwt } from '../utils/jwt.js';
 import { MARKET_TYPES } from '../types/schema.js';
+import { taxStatusForBuyer } from '../services/tax-exempt.js';
+import { attachBuyerCertificate, saveBuyerTaxDetails } from '../services/buyer-tax.js';
+import { CERTIFICATE_TYPES } from '../services/storage.js';
 
 const addressSchema = z.object({
   street: z.string(),
@@ -39,7 +42,16 @@ export async function profileRoutes(app: FastifyInstance) {
 
     const user = { id: userDoc.id, ...userDoc.data() };
     const farm = farmSnap.empty ? null : { id: farmSnap.docs[0].id, ...farmSnap.docs[0].data() };
-    const market = marketSnap.empty ? null : { id: marketSnap.docs[0].id, ...marketSnap.docs[0].data() };
+    const marketData = marketSnap.empty ? null : marketSnap.docs[0].data();
+    const market = marketData
+      ? {
+          id: marketSnap.docs[0].id,
+          ...marketData,
+          // The buyer sees its own details; the stored file path stays on the server.
+          tax_exempt: marketData.tax_exempt ? { ...marketData.tax_exempt, certificate_file: undefined } : null,
+          tax_status: taxStatusForBuyer(marketData.tax_exempt),
+        }
+      : null;
 
     return { user, farm, market };
   });
@@ -145,5 +157,31 @@ export async function profileRoutes(app: FastifyInstance) {
     await marketRef.update(updates);
     const updated = await marketRef.get();
     return { id: updated.id, ...updated.data() };
+  });
+
+  // PUT /api/profile/market/tax-exempt: the buyer's sales tax exemption details. Staff verify them.
+  app.put('/market/tax-exempt', async (request, reply) => {
+    const userId = getUserId(request, app.env);
+    if (!userId) return reply.status(401).send({ error: 'Unauthorized' });
+    const marketSnap = await app.db.collection('markets').where('user_id', '==', userId).limit(1).get();
+    if (marketSnap.empty) return reply.notFound('Market not found');
+    const tax_status = await saveBuyerTaxDetails(app.db, app.env, marketSnap.docs[0].id, request.body, 'web');
+    return { success: true, tax_status };
+  });
+
+  // POST /api/profile/market/tax-certificate: upload the signed certificate (PDF or photo). Stored privately.
+  app.post('/market/tax-certificate', async (request, reply) => {
+    const userId = getUserId(request, app.env);
+    if (!userId) return reply.status(401).send({ error: 'Unauthorized' });
+    const marketSnap = await app.db.collection('markets').where('user_id', '==', userId).limit(1).get();
+    if (marketSnap.empty) return reply.notFound('Market not found');
+
+    const file = await request.file();
+    if (!file) return reply.badRequest('No file uploaded');
+    if (!CERTIFICATE_TYPES[file.mimetype]) return reply.badRequest('Please upload a PDF or a photo (JPG, PNG or HEIC).');
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.file) chunks.push(chunk as Buffer);
+    const tax_status = await attachBuyerCertificate(app.db, app.env, marketSnap.docs[0].id, Buffer.concat(chunks), file.mimetype, 'web');
+    return { success: true, tax_status };
   });
 }

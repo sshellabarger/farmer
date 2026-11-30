@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { uploadImageBuffer } from '../services/storage.js';
+import { CERTIFICATE_TYPES, uploadImageBuffer } from '../services/storage.js';
+import { attachBuyerCertificate } from '../services/buyer-tax.js';
 
 export async function uploadRoutes(app: FastifyInstance) {
   // POST /api/uploads — upload a single image to Firebase Storage
@@ -33,6 +34,7 @@ export async function uploadRoutes(app: FastifyInstance) {
     if (!linkDoc.exists) return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
 
     const link = linkDoc.data()!;
+    if (link.kind === 'tax_certificate') return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
     const expiresAt = link.expires_at?.toDate?.() || new Date(link.expires_at);
     if (expiresAt < new Date()) return reply.status(410).send({ error: 'This upload link has expired.' });
 
@@ -45,6 +47,16 @@ export async function uploadRoutes(app: FastifyInstance) {
     const buffer = Buffer.concat(chunks);
 
     const { url } = await uploadImageBuffer(app.env, buffer, data.mimetype);
+
+    if (link.variation_id) {
+      // Square listing: photos live beside it in the app DB, keyed by variation id.
+      await app.db.collection('listing_photos').doc(link.variation_id).set(
+        { farm_id: link.farm_id ?? null, image_url: url, updated_at: new Date() },
+        { merge: true },
+      );
+      await linkRef.delete().catch(() => {});
+      return { success: true, url };
+    }
 
     // Attach to the inventory item and remember it as the product's default photo.
     const invRef = app.db.collection('inventory').doc(link.inventory_id);
@@ -66,8 +78,39 @@ export async function uploadRoutes(app: FastifyInstance) {
     const linkDoc = await app.db.collection('upload_links').doc(token).get();
     if (!linkDoc.exists) return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
     const link = linkDoc.data()!;
+    if (link.kind === 'tax_certificate') return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
     const expiresAt = link.expires_at?.toDate?.() || new Date(link.expires_at);
     if (expiresAt < new Date()) return reply.status(410).send({ error: 'This upload link has expired.' });
-    return { product_name: link.product_name || 'your produce', inventory_id: link.inventory_id };
+    return { product_name: link.product_name || 'your produce', inventory_id: link.variation_id ?? link.inventory_id };
+  });
+
+  // Tax exemption certificate links (sent by text). Token-gated, stored privately on the buyer.
+  async function certificateLink(token: string) {
+    const doc = await app.db.collection('upload_links').doc(token).get();
+    const link = doc.data();
+    if (!link || link.kind !== 'tax_certificate') return null;
+    const expiresAt = link.expires_at?.toDate?.() || new Date(link.expires_at);
+    if (expiresAt < new Date()) return null;
+    return { ref: doc.ref, marketId: link.market_id as string };
+  }
+
+  app.get<{ Params: { token: string } }>('/certificate/:token', async (request, reply) => {
+    const link = await certificateLink(request.params.token);
+    if (!link) return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
+    const market = (await app.db.collection('markets').doc(link.marketId).get()).data();
+    return { market_name: market?.name ?? 'your business' };
+  });
+
+  app.post<{ Params: { token: string } }>('/certificate/:token', async (request, reply) => {
+    const link = await certificateLink(request.params.token);
+    if (!link) return reply.status(410).send({ error: 'This upload link is invalid or has expired.' });
+    const file = await request.file();
+    if (!file) return reply.badRequest('No file uploaded');
+    if (!CERTIFICATE_TYPES[file.mimetype]) return reply.badRequest('Please upload a PDF or a photo (JPG, PNG or HEIC).');
+    const chunks: Buffer[] = [];
+    for await (const chunk of file.file) chunks.push(chunk as Buffer);
+    await attachBuyerCertificate(app.db, app.env, link.marketId, Buffer.concat(chunks), file.mimetype, 'text');
+    await link.ref.delete().catch(() => {});
+    return { success: true };
   });
 }

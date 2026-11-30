@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/rbac.js';
 import { loadFeeRules, validateRule, type FeeRule } from '../services/fees.js';
 import { checkTaxExempt } from '../services/tax-exempt.js';
+import { readTaxCertificate } from '../services/storage.js';
 import { buildWeeklyPayout } from '../services/payouts.js';
 import { squareEnabled } from '../services/square.js';
 import { loadSchedule, nextBuyerDays, validateSchedule, WEEKDAYS, type WholesaleSchedule } from '../services/schedule.js';
@@ -92,6 +93,8 @@ export async function wholesaleAdminRoutes(app: FastifyInstance) {
     const prev = doc.data()?.tax_exempt ?? {};
     const profile = {
       ...body,
+      certificate_file: body.certificate_file ?? prev.certificate_file ?? null,
+      submitted_at: prev.submitted_at ?? null,
       last_order_at: prev.last_order_at ?? null,
       verified_by: verified ? request.authUser!.id : null,
       verified_at: verified ? new Date() : null,
@@ -110,6 +113,50 @@ export async function wholesaleAdminRoutes(app: FastifyInstance) {
       .filter((b) => !b.check.ok || b.check.renew_soon)
       .map((b) => ({ id: b.id, name: b.name, ...(b.check.ok ? { status: 'renew_soon' } : { status: b.check.reason }) }));
     return { buyers };
+  });
+
+  // Every buyer's exemption details, for staff to check. Staff only, so the permit number is included.
+  app.get('/buyers/tax-review', pre, async () => {
+    const snap = await app.db.collection('markets').get();
+    const now = new Date();
+    const iso = (v: any) => (v?.toDate ? v.toDate() : v ? new Date(v) : null)?.toISOString() ?? null;
+    const buyers = snap.docs.map((d) => {
+      const m = d.data();
+      const t = m.tax_exempt ?? null;
+      const check = checkTaxExempt(t, now);
+      return {
+        id: d.id,
+        name: m.name as string,
+        state: check.ok ? (check.renew_soon ? 'renew_soon' : 'ok') : check.reason,
+        status: t?.status ?? null,
+        certificate_type: t?.certificate_type ?? null,
+        signed_date: t?.signed_date ?? null,
+        permit_number: t?.permit_number ?? null,
+        legal_name: t?.legal_name ?? null,
+        legal_address: t?.legal_address ?? null,
+        has_certificate: !!t?.certificate_file,
+        submitted_at: iso(t?.submitted_at),
+        verified_at: iso(t?.verified_at),
+        last_order_at: iso(t?.last_order_at),
+      };
+    });
+    // Waiting on staff first, then the rest by name.
+    const rank = (s: string) => (s === 'not_verified' ? 0 : s === 'lapsed' || s === 'renew_soon' ? 1 : s === 'missing' ? 2 : 3);
+    buyers.sort((a, b) => rank(a.state) - rank(b.state) || String(a.name).localeCompare(String(b.name)));
+    return { buyers };
+  });
+
+  // Open a buyer's stored certificate. Staff only; the file is never public.
+  app.get('/buyers/:id/tax-certificate', pre, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const path = (await app.db.collection('markets').doc(id).get()).data()?.tax_exempt?.certificate_file;
+    if (!path) return reply.status(404).send({ error: 'No certificate on file' });
+    const { buffer, contentType } = await readTaxCertificate(app.env, path);
+    return reply
+      .header('Content-Type', contentType)
+      .header('Content-Disposition', 'inline')
+      .header('Cache-Control', 'private, no-store')
+      .send(buffer);
   });
 
   // ─── Weekly farmer payout ───

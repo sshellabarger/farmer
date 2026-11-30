@@ -5,6 +5,8 @@ import { sendOtp, verifyOtp } from '../services/otp.js';
 import { MARKET_TYPES } from '../types/schema.js';
 import { v4 as uuid } from 'uuid';
 import { ensureBuyerCustomer, ensureFarmVendor } from '../services/square-accounts.js';
+import { buyerTaxSchema } from '../services/tax-exempt.js';
+import { saveBuyerTaxDetails } from '../services/buyer-tax.js';
 
 export async function authRoutes(app: FastifyInstance) {
   // Signup
@@ -19,6 +21,8 @@ export async function authRoutes(app: FastifyInstance) {
       marketType: z.enum(MARKET_TYPES).optional(),
       deliveryPref: z.enum(['pickup', 'delivery', 'both']).optional(),
       specialty: z.string().optional(),
+      /** Buyers only: sales tax exemption details. Staff verify them before the first order. */
+      taxExempt: buyerTaxSchema.optional(),
     });
 
     const data = schema.parse(request.body);
@@ -102,6 +106,13 @@ export async function authRoutes(app: FastifyInstance) {
         await ensureBuyerCustomer(app.db, app.env, marketId, marketData);
       } catch (err) {
         app.log.error({ err, marketId }, 'Square customer setup failed at signup');
+      }
+      if (data.taxExempt) {
+        try {
+          await saveBuyerTaxDetails(app.db, app.env, marketId, data.taxExempt, 'web');
+        } catch (err) {
+          app.log.error({ err, marketId }, 'Saving tax exemption details failed at signup');
+        }
       }
     }
 

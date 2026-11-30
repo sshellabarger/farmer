@@ -3,6 +3,7 @@ import { authenticate, requireRole, requireMarketOwner } from '../middleware/rba
 import { byDateDesc, byNumberAsc } from '../utils/sort.js';
 import { squareEnabled } from '../services/square.js';
 import { availableCounts, marketAvailable, squareOrderRows, webOrders } from '../services/square-web.js';
+import { withoutTaxDetails } from '../services/tax-exempt.js';
 
 export async function marketRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -12,7 +13,7 @@ export async function marketRoutes(app: FastifyInstance) {
   // GET /api/markets (public)
   app.get('/', async () => {
     const snapshot = await app.db.collection('markets').orderBy('name').get();
-    const markets = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const markets = snapshot.docs.map((doc) => withoutTaxDetails({ id: doc.id, ...doc.data() }));
     return { markets };
   });
 
@@ -20,7 +21,7 @@ export async function marketRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
     const doc = await app.db.collection('markets').doc(request.params.id).get();
     if (!doc.exists) return reply.notFound('Market not found');
-    return { id: doc.id, ...doc.data() };
+    return withoutTaxDetails({ id: doc.id, ...doc.data() });
   });
 
   // PUT /api/markets/:id
@@ -40,7 +41,7 @@ export async function marketRoutes(app: FastifyInstance) {
 
     await ref.update(updates);
     const updated = await ref.get();
-    return { id: updated.id, ...updated.data() };
+    return withoutTaxDetails({ id: updated.id, ...updated.data() });
   });
 
   // GET /api/markets/:id/available

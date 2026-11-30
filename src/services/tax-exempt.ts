@@ -15,6 +15,9 @@
  * FarmLink and is never sent to Square.
  */
 
+import { z } from 'zod';
+import type { Env } from '../config/env.js';
+
 export type TaxStatus = 'exempt_resale' | 'exempt_other' | 'taxable';
 export type CertificateType = 'ST-391' | 'SST-F0003' | 'out_of_state_permit';
 
@@ -72,4 +75,77 @@ export function checkTaxExempt(profile: TaxExemptProfile | null | undefined, now
     return { ok: false, reason: 'lapsed', message: 'Your exemption certificate has lapsed (12 months with no order). Please sign a new one to keep ordering.' };
   }
   return { ok: true, renew_soon: now >= addMonths(since, RENEW_NOTICE_MONTHS), certificate_type: profile.certificate_type };
+}
+
+// ─── Buyer-submitted details (sign-up, settings, text) ───
+
+/** What a buyer can send about its own exemption. Staff verify it later. */
+export const buyerTaxSchema = z.object({
+  status: z.enum(['exempt_resale', 'exempt_other']),
+  certificate_type: z.enum(['ST-391', 'SST-F0003', 'out_of_state_permit']).nullable().optional(),
+  signed_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').nullable().optional(),
+  permit_number: z.string().trim().max(40).nullable().optional(),
+  legal_name: z.string().trim().max(200).nullable().optional(),
+  legal_address: z.string().trim().max(300).nullable().optional(),
+});
+export type BuyerTaxInput = z.infer<typeof buyerTaxSchema>;
+
+/**
+ * The profile to store when a buyer sends or changes its details. Any change
+ * needs staff to look again, so verification is cleared; the last order date
+ * and an uploaded certificate are kept.
+ */
+export function submittedTaxProfile(
+  input: BuyerTaxInput,
+  prev: TaxExemptProfile | null | undefined,
+  now: Date = new Date(),
+): TaxExemptProfile & { submitted_at: Date } {
+  const blank = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
+  return {
+    status: input.status,
+    certificate_type: input.certificate_type ?? null,
+    signed_date: input.signed_date ?? null,
+    permit_number: blank(input.permit_number),
+    legal_name: blank(input.legal_name),
+    legal_address: blank(input.legal_address),
+    certificate_file: prev?.certificate_file ?? null,
+    last_order_at: prev?.last_order_at ?? null,
+    verified_by: null,
+    verified_at: null,
+    submitted_at: now,
+  };
+}
+
+/** Where a buyer stands, for its own settings page and texts. Never includes the permit number. */
+export function taxStatusForBuyer(profile: TaxExemptProfile | null | undefined, now: Date = new Date()) {
+  const check = checkTaxExempt(profile, now);
+  const base = { on_file: !!profile?.status, certificate_uploaded: !!profile?.certificate_file };
+  return check.ok
+    ? { ...base, can_order: true as const, renew_soon: check.renew_soon }
+    : { ...base, can_order: false as const, reason: check.reason, message: check.message };
+}
+
+/** A market doc with its tax details removed, for anything other than its owner or staff. */
+export function withoutTaxDetails<T extends Record<string, unknown>>(market: T): Omit<T, 'tax_exempt'> {
+  const { tax_exempt: _hidden, ...rest } = market;
+  return rest;
+}
+
+/** Tell SJCA staff that a buyer sent exemption details. The permit number is left out. */
+export async function notifyStaffTaxSubmitted(
+  env: Env,
+  opts: { marketName: string; marketId: string; source: 'web' | 'text'; what: 'details' | 'certificate' },
+): Promise<void> {
+  if (!env.ALERT_EMAIL) return;
+  const { sendEmail } = await import('./email.js');
+  const what = opts.what === 'certificate' ? 'uploaded a tax exemption certificate' : 'sent sales tax exemption details';
+  await sendEmail({
+    env,
+    to: env.ALERT_EMAIL,
+    subject: `[FarmLink] ${opts.marketName} ${what}`,
+    message:
+      `${opts.marketName} ${what} (via ${opts.source}).\n\n` +
+      `Please check the certificate and mark the buyer verified in FarmLink admin, under Tax exemptions. ` +
+      `They can't place wholesale orders until then.`,
+  }).catch((e) => console.warn('[tax-exempt] staff email failed:', e instanceof Error ? e.message : e));
 }

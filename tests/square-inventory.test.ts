@@ -23,6 +23,12 @@ function fakeDb(farm: Record<string, unknown> = { user_id: 'u1', name: 'Test Far
           get: async () => ({ docs: [farmDoc] }),
         };
       }
+      if (name === 'listing_photos') {
+        return {
+          doc: () => ({ get: async () => ({ exists: false, data: () => undefined }) }),
+          where: () => ({ get: async () => ({ docs: [] }) }),
+        };
+      }
       return {
         doc: (id: string) => ({
           create: async (data: Record<string, unknown>) => {

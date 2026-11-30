@@ -8,6 +8,7 @@ import { ChatWidget } from '@/components/chat-widget';
 import { useRouter } from 'next/navigation';
 import { enablePush, pushConfigured } from '@/lib/firebase-push';
 import { RemindersCard } from '@/components/reminders-card';
+import { TaxExemptCard } from '@/components/tax-exempt';
 
 interface Address {
   street: string;
@@ -61,6 +62,7 @@ export default function SettingsPage() {
 
   // Market fields
   const [marketName, setMarketName] = useState('');
+  const [profileMarket, setProfileMarket] = useState<any>(null);
   const [marketLocation, setMarketLocation] = useState('');
   const [marketType, setMarketType] = useState('grocery');
   const [marketDeliveryPref, setMarketDeliveryPref] = useState('either');
@@ -107,6 +109,7 @@ export default function SettingsPage() {
         if (Array.isArray(ds) && ds.length > 0) setFarmDeliverySchedule(ds);
       }
       if (data.market) {
+        setProfileMarket(data.market);
         setMarketName(data.market.name || '');
         setMarketLocation(data.market.location || '');
         setMarketType(data.market.type === 'co-op' ? 'co_op' : data.market.type || 'grocery');
@@ -397,6 +400,8 @@ export default function SettingsPage() {
                 </div>
               </div>
             </SectionCard>
+
+            {profileMarket && <TaxExemptCard key={profileMarket.id} market={profileMarket} />}
 
             <SectionCard title="Contact Information">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

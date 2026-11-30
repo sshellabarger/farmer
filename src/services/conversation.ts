@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Env } from '../config/env.js';
 import { DEPOT } from '../config/depot.js';
+import { taxStatusForBuyer } from './tax-exempt.js';
 import { toolDefinitions, executeTool, type ToolContext } from '../tools/index.js';
 import { v4 as uuid } from 'uuid';
 
@@ -63,6 +64,14 @@ PRODUCE PHOTOS:
 - For 'upload', text them the link the tool returns. For 'existing'/'generate', confirm it's done.
 - If they decline or don't respond, move on — never nag about photos.
 
+SALES TAX EXEMPTION (buyers):
+- Wholesale buyers must have a sales tax exemption certificate on file, verified by SJCA staff, before their first order.
+- Right after a buyer signs up (user_signup with role market), ask in ONE short SMS: are they buying to resell (grocery, restaurant, market) or are they a nonprofit, school or government buyer? Which certificate do they have: Arkansas ST-391, the multistate SST form, or another state's resale permit? Also their legal business name, the address on the certificate, and the date they signed it.
+- Then call tax_exempt_submit and text them the upload link it returns for a photo or PDF of the signed certificate.
+- NEVER ask for, store or repeat the permit or account number by text. Staff read it from the certificate, or the buyer can type it in Settings on the web.
+- If they don't have a certificate yet, say SJCA staff can help and that ordering opens once it's verified. Farms never need a certificate.
+- Use tax_exempt_status when a buyer asks where their certificate stands or an order is refused for tax reasons.
+
 DIRECTORY & CONNECTIONS:
 - When a user wants to find or browse farms/markets, use directory_search.
 - When a user wants to connect with a farm or market, use connection_request.
@@ -89,7 +98,7 @@ const MUTATING_TOOLS = new Set([
   'inventory_add', 'inventory_update', 'order_create', 'order_update',
   'recurring_order_create', 'recurring_order_update', 'delivery_schedule_set',
   'user_signup', 'feedback_submit', 'feedback_update', 'notify_markets',
-  'produce_photo',
+  'produce_photo', 'tax_exempt_submit',
 ]);
 
 const ACTION_CLAIM_PATTERNS: RegExp[] = [
@@ -215,6 +224,8 @@ export async function processInboundMessage(input: ProcessMessageInput): Promise
       if (!marketSnap.empty) {
         const market = { id: marketSnap.docs[0].id, ...marketSnap.docs[0].data() as any };
         contextParts.push(`MARKET: ${market.name} (id: ${market.id}), ${market.location}, type: ${market.type}`);
+        const tax = taxStatusForBuyer(market.tax_exempt);
+        contextParts.push(`TAX EXEMPTION: ${tax.can_order ? (tax.renew_soon ? 'verified, renewal due soon' : 'verified') : `${tax.reason}${tax.on_file && !tax.certificate_uploaded ? ', certificate not uploaded yet' : ''}`}`);
 
         const relsSnap = await db.collection('farm_market_rels')
           .where('market_id', '==', market.id)
@@ -234,7 +245,7 @@ export async function processInboundMessage(input: ProcessMessageInput): Promise
       }
     }
   } else {
-    contextParts.push('NEW USER: This phone number is not registered. Welcome them and ask for signup info: name, role (farmer/market), location, business name. Then call user_signup.');
+    contextParts.push('NEW USER: This phone number is not registered. Welcome them and ask for signup info: name, role (farmer/market), location, business name. Then call user_signup. For a buyer, follow SALES TAX EXEMPTION right after.');
   }
 
   // 6. Call Claude

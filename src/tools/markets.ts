@@ -1,4 +1,5 @@
 import type { ToolContext } from './index.js';
+import { squareEnabled } from '../services/square.js';
 
 export async function marketQuery(input: Record<string, unknown>, ctx: ToolContext) {
   const { db } = ctx;
@@ -29,6 +30,11 @@ export async function marketQuery(input: Record<string, unknown>, ctx: ToolConte
     );
 
     return { count: markets.length, markets };
+  }
+
+  if (input.market_id && squareEnabled(ctx.env)) {
+    const { squareMarketAvailable } = await import('./sms-square.js');
+    return squareMarketAvailable(String(input.market_id), ctx);
   }
 
   if (input.market_id) {

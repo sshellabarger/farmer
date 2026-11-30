@@ -6,8 +6,9 @@ import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { Header } from '@/components/header';
 import { FARMLINK_NUMBER_DISPLAY, DEPOT_ADDRESS } from '@/lib/constants';
+import { TaxExemptFields, emptyTaxForm, taxInputFrom, type TaxForm } from '@/components/tax-exempt';
 
-type Step = 'role' | 'details' | 'business' | 'verify';
+type Step = 'role' | 'details' | 'business' | 'tax' | 'verify';
 
 const inputCls =
   'w-full px-4 py-3 border border-earth-200 rounded-xl text-[15px] focus:outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100 bg-bg';
@@ -40,6 +41,8 @@ function SignupContent() {
   const [marketType, setMarketType] = useState('farmers_market');
   const [deliveryPref, setDeliveryPref] = useState('both');
   const [code, setCode] = useState('');
+  const [taxForm, setTaxForm] = useState<TaxForm>(emptyTaxForm);
+  const [certFile, setCertFile] = useState<File | null>(null);
 
   const formatPhone = (raw: string) => {
     const digits = raw.replace(/\D/g, '');
@@ -68,6 +71,16 @@ function SignupContent() {
       return;
     }
     setError('');
+    // Buyers give their sales tax exemption next; farms are done.
+    if (role === 'market') {
+      setStep('tax');
+      return;
+    }
+    await createAccount();
+  };
+
+  const createAccount = async () => {
+    setError('');
     setLoading(true);
     try {
       const formatted = formatPhone(phone);
@@ -81,6 +94,7 @@ function SignupContent() {
         specialty: role === 'farmer' ? specialty.trim() : undefined,
         marketType: role === 'market' ? marketType : undefined,
         deliveryPref: role === 'market' ? deliveryPref : undefined,
+        taxExempt: role === 'market' ? taxInputFrom(taxForm) ?? undefined : undefined,
       });
       setPhone(formatted);
       setStep('verify');
@@ -96,6 +110,10 @@ function SignupContent() {
     setLoading(true);
     try {
       const result = await login(phone, code);
+      if (certFile) {
+        // Signed in now, so the certificate can go up. If it fails, Settings shows it's still needed.
+        await api.uploadTaxCertificate(certFile).catch((e) => console.warn('Certificate upload failed', e));
+      }
       if (result.hasFarm) {
         router.push('/farmer');
       } else if (result.hasMarket) {
@@ -110,7 +128,8 @@ function SignupContent() {
     }
   };
 
-  const stepNumber = step === 'role' ? 1 : step === 'details' ? 2 : step === 'business' ? 3 : 4;
+  const steps: Step[] = role === 'market' ? ['role', 'details', 'business', 'tax', 'verify'] : ['role', 'details', 'business', 'verify'];
+  const stepNumber = steps.indexOf(step) + 1;
 
   return (
     <div className="min-h-screen bg-bg font-sans">
@@ -124,11 +143,12 @@ function SignupContent() {
             {step === 'role' && 'Free to sign up. Takes about two minutes.'}
             {step === 'details' && 'Your contact information.'}
             {step === 'business' && `Tell us about your ${role === 'farmer' ? 'farm' : 'market'}.`}
+            {step === 'tax' && 'Your sales tax exemption, for wholesale orders.'}
             {step === 'verify' && 'Verify the phone number you’ll text from.'}
           </p>
           {/* Progress dots */}
           <div className="flex justify-center gap-2 mt-4">
-            {[1, 2, 3, 4].map(n => (
+            {steps.map((_, i) => i + 1).map(n => (
               <div
                 key={n}
                 className="h-2 rounded-full transition-all"
@@ -300,6 +320,28 @@ function SignupContent() {
                   Back
                 </button>
                 <button onClick={handleSubmitBusiness} disabled={loading} className={`flex-1 ${primaryBtnCls}`} style={primaryBtnStyle}>
+                  {role === 'market' ? 'Continue' : loading ? 'Creating Account…' : 'Create Account & Verify'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4 (buyers): Sales tax exemption */}
+          {step === 'tax' && (
+            <div>
+              <p className="text-sm text-text-soft mb-4 mt-0">
+                Wholesale orders through Little Farm Stop are sales tax exempt, so SJCA needs your signed exemption
+                certificate on file. Staff check it before your first order. If you don&apos;t have it handy, add it later in Settings.
+              </p>
+              <TaxExemptFields value={taxForm} onChange={setTaxForm} file={certFile} onFile={setCertFile} allowLater />
+              <div className="flex gap-2 mt-5">
+                <button
+                  onClick={() => { setStep('business'); setError(''); }}
+                  className="px-5 py-3.5 bg-earth-50 text-text-soft rounded-full font-semibold text-sm cursor-pointer border-none hover:bg-earth-100 transition-colors"
+                >
+                  Back
+                </button>
+                <button onClick={createAccount} disabled={loading} className={`flex-1 ${primaryBtnCls}`} style={primaryBtnStyle}>
                   {loading ? 'Creating Account…' : 'Create Account & Verify'}
                 </button>
               </div>

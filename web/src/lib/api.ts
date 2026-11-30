@@ -23,6 +23,40 @@ export interface ChatMessage {
 
 const API_BASE = '/api';
 
+export interface TaxExemptInput {
+  status: 'exempt_resale' | 'exempt_other';
+  certificate_type?: 'ST-391' | 'SST-F0003' | 'out_of_state_permit' | null;
+  signed_date?: string | null;
+  permit_number?: string | null;
+  legal_name?: string | null;
+  legal_address?: string | null;
+}
+
+export interface TaxStatus {
+  on_file: boolean;
+  certificate_uploaded: boolean;
+  can_order: boolean;
+  renew_soon?: boolean;
+  reason?: 'missing' | 'not_verified' | 'taxable' | 'lapsed';
+  message?: string;
+}
+
+export interface TaxReviewRow {
+  id: string;
+  name: string;
+  state: 'ok' | 'renew_soon' | 'missing' | 'not_verified' | 'taxable' | 'lapsed';
+  status: string | null;
+  certificate_type: string | null;
+  signed_date: string | null;
+  permit_number: string | null;
+  legal_name: string | null;
+  legal_address: string | null;
+  has_certificate: boolean;
+  submitted_at: string | null;
+  verified_at: string | null;
+  last_order_at: string | null;
+}
+
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
   return localStorage.getItem('farmlink_token');
@@ -52,12 +86,29 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+async function uploadFile<T>(path: string, file: File): Promise<T> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || body.message || `Upload failed ${res.status}`);
+  }
+  return res.json();
+}
+
 export const api = {
   // Auth
   signup: (data: {
     name: string; email: string; phone: string; role: 'farmer' | 'market';
     businessName: string; location: string;
     marketType?: string; deliveryPref?: string; specialty?: string;
+    taxExempt?: TaxExemptInput;
   }) =>
     request<{ success: boolean; userId: string; farm: any; market: any }>(
       '/auth/signup',
@@ -213,6 +264,9 @@ export const api = {
     request<any>('/profile/farm', { method: 'PUT', body: JSON.stringify(data) }),
   updateMarket: (data: any) =>
     request<any>('/profile/market', { method: 'PUT', body: JSON.stringify(data) }),
+  saveTaxExempt: (data: TaxExemptInput) =>
+    request<{ success: boolean; tax_status: TaxStatus }>('/profile/market/tax-exempt', { method: 'PUT', body: JSON.stringify(data) }),
+  uploadTaxCertificate: (file: File) => uploadFile<{ success: boolean; tax_status: TaxStatus }>('/profile/market/tax-certificate', file),
 
   // Feedback
   getFeedback: (params?: Record<string, string>) => {
@@ -238,6 +292,22 @@ export const api = {
   getFeeRules: () => request<any>('/admin/wholesale/fee-rules'),
   saveFeeRule: (id: string, data: any) =>
     request<any>(`/admin/wholesale/fee-rules/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+
+  // Admin: buyer sales tax exemptions
+  getTaxReview: () => request<{ buyers: TaxReviewRow[] }>('/admin/wholesale/buyers/tax-review'),
+  setBuyerTaxExempt: (id: string, data: any) =>
+    request<any>(`/admin/wholesale/buyers/${encodeURIComponent(id)}/tax-exempt`, { method: 'POST', body: JSON.stringify(data) }),
+  /** Opens a buyer's certificate in a new tab (fetched with the admin's sign-in). */
+  openTaxCertificate: async (id: string) => {
+    const win = window.open('', '_blank');
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/admin/wholesale/buyers/${encodeURIComponent(id)}/tax-certificate`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) { win?.close(); throw new Error('Could not open the certificate'); }
+    const url = URL.createObjectURL(await res.blob());
+    if (win) win.location.href = url; else window.location.href = url;
+  },
 
   // Uploads
   uploadImage: async (file: File): Promise<{ url: string; filename: string }> => {

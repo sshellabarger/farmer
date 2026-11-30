@@ -1,6 +1,7 @@
 import type { ToolContext } from './index.js';
 import { DEPOT } from '../config/depot.js';
 import { byDateDesc } from '../utils/sort.js';
+import { squareEnabled } from '../services/square.js';
 
 export async function deliveryScheduleSet(input: Record<string, unknown>, ctx: ToolContext) {
   const { db, userId } = ctx;
@@ -40,6 +41,10 @@ export async function deliveryScheduleSet(input: Record<string, unknown>, ctx: T
 }
 
 export async function deliveryQuery(input: Record<string, unknown>, ctx: ToolContext) {
+  if (squareEnabled(ctx.env)) {
+    const { squareDeliveryQuery } = await import('./sms-square.js');
+    return squareDeliveryQuery(input, ctx);
+  }
   const { db, userId } = ctx;
 
   let farmId: string | undefined;

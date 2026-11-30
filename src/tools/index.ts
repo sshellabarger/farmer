@@ -9,6 +9,7 @@ import { notifyMarkets } from './notifications.js';
 import { recurringOrderCreate, recurringOrderUpdate } from './recurring.js';
 import { analyticsSummary } from './analytics.js';
 import { userSignup } from './signup.js';
+import { taxExemptStatus, taxExemptSubmit } from './tax.js';
 import { deliveryScheduleSet, deliveryQuery } from './delivery.js';
 import { feedbackSubmit, feedbackQuery, feedbackUpdate } from './feedback.js';
 import { reminderSet, reminderList, reminderUpdate } from './reminders.js';
@@ -51,6 +52,37 @@ export const toolDefinitions: Anthropic.Tool[] = [
       },
       required: ['name', 'role', 'location'],
     },
+  },
+  {
+    name: 'tax_exempt_submit',
+    description:
+      "Save a buyer's sales tax exemption details. Wholesale buyers need a verified certificate on file before their first order. "
+      + 'Call after a buyer signs up, or when they want to send or change their details. Returns a link to upload the signed certificate; text it to them. '
+      + 'Never ask for or repeat the permit number by text; staff read it from the certificate.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['exempt_resale', 'exempt_other'],
+          description: 'exempt_resale = they resell the food (grocery, restaurant, market). exempt_other = nonprofit, school, government or other exempt buyer.',
+        },
+        certificate_type: {
+          type: 'string',
+          enum: ['ST-391', 'SST-F0003', 'out_of_state_permit'],
+          description: 'ST-391 = Arkansas Exemption Certificate. SST-F0003 = Streamlined Sales Tax certificate. out_of_state_permit = another state\'s resale permit. Leave out if they are not sure.',
+        },
+        legal_name: { type: 'string', description: 'Legal business name as it appears on the certificate' },
+        legal_address: { type: 'string', description: 'Business address on the certificate' },
+        signed_date: { type: 'string', description: 'Date they signed the certificate, YYYY-MM-DD' },
+      },
+      required: ['status'],
+    },
+  },
+  {
+    name: 'tax_exempt_status',
+    description: "Check the buyer's own tax exemption status (on file, certificate uploaded, verified by SJCA, lapsed). Returns a fresh upload link if the certificate is still missing.",
+    input_schema: { type: 'object' as const, properties: {}, required: [] },
   },
   {
     name: 'inventory_add',
@@ -546,6 +578,8 @@ type ToolHandler = (input: Record<string, unknown>, ctx: ToolContext) => Promise
 
 const toolHandlers: Record<string, ToolHandler> = {
   user_signup: userSignup,
+  tax_exempt_submit: taxExemptSubmit,
+  tax_exempt_status: taxExemptStatus,
   inventory_add: inventoryAdd,
   inventory_update: inventoryUpdate,
   inventory_query: inventoryQuery,

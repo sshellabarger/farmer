@@ -106,7 +106,7 @@ export async function squareInventoryAdd(input: Record<string, unknown>, ctx: To
     in_stock_now: inStock,
     harvest_date: harvestDate.toISOString().slice(0, 10),
     farm_name: farm.name,
-    product_image_on_file: false,
+    product_image_on_file: !!(await db.collection('listing_photos').doc(item.variation_id).get()).data()?.image_url,
   };
 }
 

@@ -2,7 +2,15 @@ import type { ToolContext } from './index.js';
 import { v4 as uuid } from 'uuid';
 import { CloudTasksClient } from '@google-cloud/tasks';
 
+import type { Firestore } from 'firebase-admin/firestore';
+import type { Env } from '../config/env.js';
+import { squareEnabled } from '../services/square.js';
+
 export async function notifyMarkets(input: Record<string, unknown>, ctx: ToolContext) {
+  if (squareEnabled(ctx.env)) {
+    const { squareNotifyMarkets } = await import('./sms-square.js');
+    return squareNotifyMarkets(input, ctx);
+  }
   const { db, env } = ctx;
   const inventoryId = input.inventory_id as string;
   const specificMarketIds = input.market_ids as string[] | undefined;
@@ -16,9 +24,25 @@ export async function notifyMarkets(input: Record<string, unknown>, ctx: ToolCon
   const farmDoc = await db.collection('farms').doc(inv.farm_id).get();
   const farmName = farmDoc.data()?.name || 'Unknown';
 
+  const message = `New from ${farmName}: ${inv.remaining} ${product.unit} of ${product.name} @ $${inv.price}/${product.unit}. Reply to order!`;
+  return sendToConnectedMarkets(db, env, inv.farm_id, inventoryId, message, specificMarketIds);
+}
+
+/**
+ * Text a farm's active connected buyers, best priority first, each after its
+ * own delay (Cloud Tasks when configured, otherwise right away).
+ */
+export async function sendToConnectedMarkets(
+  db: Firestore,
+  env: Env,
+  farmId: string,
+  inventoryId: string,
+  message: string,
+  specificMarketIds?: string[],
+) {
   // Get connected markets (filter active + sort by priority in memory)
   const relsSnap = await db.collection('farm_market_rels')
-    .where('farm_id', '==', inv.farm_id)
+    .where('farm_id', '==', farmId)
     .get();
   const relDocs = relsSnap.docs
     .filter((d) => d.data().active)
@@ -66,7 +90,6 @@ export async function notifyMarkets(input: Record<string, unknown>, ctx: ToolCon
     });
 
     // Queue via Cloud Tasks if configured, otherwise send immediately
-    const message = `New from ${farmName}: ${inv.remaining} ${product.unit} of ${product.name} @ $${inv.price}/${product.unit}. Reply to order!`;
 
     if (env.CLOUD_FUNCTIONS_URL && env.GCLOUD_PROJECT) {
       try {

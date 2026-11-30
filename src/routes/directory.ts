@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { withoutTaxDetails } from '../services/tax-exempt.js';
 import { sendSms } from '../services/sms.js';
 import { byStringAsc } from '../utils/sort.js';
 import { v4 as uuid } from 'uuid';
@@ -40,7 +41,7 @@ export async function directoryRoutes(app: FastifyInstance) {
     const { search, farm_id } = request.query as { search?: string; farm_id?: string };
 
     const snapshot = await app.db.collection('markets').where('active', '==', true).get();
-    let markets = byStringAsc(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })), 'name');
+    let markets = byStringAsc(snapshot.docs.map((doc) => withoutTaxDetails({ id: doc.id, ...doc.data() })), 'name');
 
     if (search) {
       const s = search.toLowerCase();

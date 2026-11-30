@@ -98,6 +98,15 @@ export async function inventoryAdd(input: Record<string, unknown>, ctx: ToolCont
 }
 
 export async function producePhoto(input: Record<string, unknown>, ctx: ToolContext) {
+  if (squareEnabled(ctx.env)) {
+    const { squareProducePhoto } = await import('./sms-square.js');
+    try {
+      return await squareProducePhoto(input, ctx);
+    } catch (err) {
+      console.error('[produce_photo] Square path failed:', err instanceof Error ? (err.stack || err.message) : err);
+      return { error: 'photo_failed', message: 'Could not complete the photo action.' };
+    }
+  }
   const { db, env } = ctx;
   const inventoryId = input.inventory_id as string;
   const mode = input.mode as 'existing' | 'generate' | 'upload';
@@ -113,6 +122,10 @@ export async function producePhoto(input: Record<string, unknown>, ctx: ToolCont
 }
 
 export async function inventoryUpdate(input: Record<string, unknown>, ctx: ToolContext) {
+  if (squareEnabled(ctx.env)) {
+    const { squareInventoryUpdate } = await import('./sms-square.js');
+    return squareInventoryUpdate(input, ctx);
+  }
   const { db } = ctx;
   const inventoryId = input.inventory_id as string;
 
@@ -152,6 +165,10 @@ export async function inventoryUpdate(input: Record<string, unknown>, ctx: ToolC
 }
 
 export async function inventoryClearAll(input: Record<string, unknown>, ctx: ToolContext) {
+  if (squareEnabled(ctx.env)) {
+    const { squareInventoryClearAll } = await import('./sms-square.js');
+    return squareInventoryClearAll(input, ctx);
+  }
   const { db, userId } = ctx;
   if (!userId) throw new Error('User not registered');
 

@@ -74,5 +74,8 @@ export async function userSignup(input: Record<string, unknown>, ctx: ToolContex
   }
 
   result.message = `Welcome to FarmLink, ${name}! Account created as ${role}.`;
+  if (result.market) {
+    result.next_step = 'Ask for their sales tax exemption details, then call tax_exempt_submit. Orders open once SJCA verifies the certificate.';
+  }
   return result;
 }
