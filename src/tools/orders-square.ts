@@ -10,7 +10,8 @@ import {
 import { ensureBuyerCustomer, ensureFarmVendor } from '../services/square-accounts.js';
 import { feeTaxes, loadFeeRules, selectRules, serviceChargesFor, splitIds, type FeeSnapshot, type Fulfillment } from '../services/fees.js';
 import { checkTaxExempt } from '../services/tax-exempt.js';
-import { centralDay } from '../utils/central-time.js';
+import { addDays, centralDay } from '../utils/central-time.js';
+import { dayStart, earliestFarmDay, listDays, loadSchedule, planOrder, weekdayOf, type OrderPlan } from '../services/schedule.js';
 
 export { orderStatus, paymentStatus };
 
@@ -50,6 +51,10 @@ export function summary(order: SquareOrder) {
     order_date: order.created_at ?? null,
     fulfillment: fulfillmentOf(order),
     scheduled_at: scheduledAt(order),
+    dropoff_day: order.metadata?.dropoff_day ?? null,
+    /** The farm asked SJCA to collect this order instead of dropping it off. */
+    farm_pickup: order.metadata?.farm_pickup === 'requested',
+    pickup_day: order.metadata?.farm_pickup === 'requested' ? order.metadata?.pickup_day ?? null : null,
     notes: order.fulfillments?.[0]?.pickup_details?.note ?? order.fulfillments?.[0]?.delivery_details?.note ?? null,
     items: (order.line_items ?? []).map((li) => ({ inventory_id: li.catalog_object_id ?? null, product_name: li.name ?? '', quantity: Number(li.quantity), line_total: dollars(li.total_money) })),
     fees: (order.service_charges ?? []).map((sc) => ({ name: sc.name ?? '', amount: dollars(sc.total_money ?? sc.applied_money) })),
@@ -138,9 +143,20 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
     }
   }
 
-  const slot = Array.isArray(farm.delivery_schedule) && farm.delivery_schedule.length > 0 ? calculateNextDropoff(farm.delivery_schedule) : null;
-  // Square needs a pickup/delivery time; with no drop-off schedule use a 48h placeholder and report none.
-  const at = slot?.date ?? new Date(Date.now() + 48 * 3600 * 1000);
+  // SJCA's standard days, when set: the order goes to a buyer day, and the farm
+  // brings it in on the drop-off day before it. Otherwise the farm's own schedule.
+  const schedule = await loadSchedule(db);
+  let plan: OrderPlan | null = null;
+  if (schedule) {
+    const p = planOrder(schedule, new Date(), input.delivery_date ? String(input.delivery_date) : null);
+    if (!p.ok) return { error: p.error, message: p.message, next_days: p.options };
+    plan = p.plan;
+  } else if (input.delivery_date) {
+    return { error: 'no_schedule', message: 'SJCA has not set delivery days yet, so a day cannot be picked.' };
+  }
+  const slot = !plan && Array.isArray(farm.delivery_schedule) && farm.delivery_schedule.length > 0 ? calculateNextDropoff(farm.delivery_schedule) : null;
+  // Square needs a pickup/delivery time; with no days set use a 48h placeholder and report none.
+  const at = plan ? dayStart(plan.buyer_day, schedule!.buyer_window) : slot?.date ?? new Date(Date.now() + 48 * 3600 * 1000);
 
   // Fees in force today, copied onto the order. Per-order buyer fees go on the
   // Square order now; once-per-delivery-day fees wait for check-in.
@@ -154,7 +170,7 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
     customerId: buyer.square_customer_id,
     buyerName: buyer.name,
     orderNumber: `${isTest ? 'TEST' : 'ORD'}-${Date.now().toString(36).toUpperCase()}`,
-    metadata: { farm_id: farmId, buyer_id: buyerId, ...(isTest ? { test: 'true' } : {}) },
+    metadata: { farm_id: farmId, buyer_id: buyerId, ...(plan ? { dropoff_day: plan.dropoff_day } : {}), ...(isTest ? { test: 'true' } : {}) },
     lines: [...wanted].map(([variationId, quantity]) => ({ variationId, quantity })),
     at,
     note: input.notes ? String(input.notes) : undefined,
@@ -173,6 +189,7 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
     buyer_id: buyerId,
     fulfillment,
     delivery_day: fulfillment === 'delivery' ? centralDay(at) : null,
+    ...(plan ? { buyer_day: plan.buyer_day, dropoff_day: plan.dropoff_day } : {}),
     fees: fees.apply,
     fees_skipped: fees.skipped,
     tax: { status: buyer.tax_exempt.status, certificate_type: tax.certificate_type },
@@ -195,8 +212,14 @@ export async function squareOrderCreate(input: Record<string, unknown>, ctx: Too
     status: s.status,
     fulfillment,
     ...(fulfillment === 'pickup' ? { depot_address: DEPOT.short } : { delivery_address: `${address!.street}, ${address!.city}` }),
-    scheduled_dropoff: slot?.date.toISOString() ?? null,
-    dropoff_time_window: slot?.timeWindow ?? null,
+    ...(plan
+      ? {
+          [fulfillment === 'delivery' ? 'delivery_day' : 'store_pickup_day']: plan.buyer_day,
+          farm_dropoff_day: plan.dropoff_day,
+          dropoff_time_window: schedule!.dropoff_window,
+          ...(plan.pickup_day ? { farm_can_request_pickup_on: plan.pickup_day } : {}),
+        }
+      : { scheduled_dropoff: slot?.date.toISOString() ?? null, dropoff_time_window: slot?.timeWindow ?? null }),
     ...(fees.apply.some((f) => f.per === 'buyer_delivery_day')
       ? { delivery_fee_note: 'Delivery is charged once per delivery day, on the first order checked in that day.' }
       : {}),
@@ -301,8 +324,110 @@ async function checkIn(
   return { order: res.order, invoice: res.invoice };
 }
 
+/**
+ * The farm's choice for getting an order to Little Farm Stop: drop it off
+ * (the default) or ask SJCA to collect it. A pickup can carry farm-paid fees
+ * (fee rules for farm pickups), settled now and taken off the payout. A
+ * once-per-pickup-day fee is charged on the first of the farm's orders that
+ * day. The choice can change until the order is checked in at the store.
+ */
+export async function squareOrderPickup(input: Record<string, unknown>, ctx: ToolContext) {
+  const { db, env, userId } = ctx;
+  const want = input.farm_pickup === true || input.farm_pickup === 'true';
+  let order = await getOrder(env, String(input.order_id));
+  const farmId = order.metadata?.farm_id;
+  const buyerId = order.metadata?.buyer_id;
+  if (!farmId || !buyerId) return { error: 'not_a_farmlink_order', message: 'That order was not placed through FarmLink.' };
+  if (userId) {
+    const me = await parties(ctx);
+    if (me.farmId !== farmId && !(await isAdmin(ctx))) return { error: 'not_allowed', message: 'Only the farm or SJCA staff can choose drop-off or pickup.' };
+  }
+  const status = orderStatus(order);
+  if (!['pending', 'confirmed'].includes(status) || order.metadata?.invoice_id) {
+    return { error: 'order_closed', message: 'This order is already at the store, so drop-off or pickup can no longer change.' };
+  }
+
+  const ref = db.collection('wholesale_orders').doc(order.id);
+  const terms = (await ref.get()).data();
+  const had = order.metadata?.farm_pickup === 'requested';
+  const at = scheduledAt(order);
+  const buyerDay = centralDay(at ? new Date(at) : new Date());
+  // With set days, SJCA collects on the last pickup day on or before the buyer's day.
+  const schedule = await loadSchedule(db);
+  let day = had && order.metadata?.pickup_day ? order.metadata.pickup_day : buyerDay;
+  if (want && !had && schedule) {
+    const first = earliestFarmDay(schedule, new Date());
+    let found: string | null = null;
+    for (let d = buyerDay; d >= first; d = addDays(d, -1)) {
+      if (schedule.pickup_days.includes(weekdayOf(d))) { found = d; break; }
+    }
+    if (!found) {
+      return {
+        error: 'no_pickup_day',
+        message: schedule.pickup_days.length
+          ? `No pickup day (${listDays(schedule.pickup_days)}) is left before ${buyerDay}. Please drop it off at Little Farm Stop${order.metadata?.dropoff_day ? ` on ${order.metadata.dropoff_day}` : ''}.`
+          : 'SJCA has not set any pickup days. Please drop it off at Little Farm Stop.',
+      };
+    }
+    day = found;
+  }
+  const dayKey = (code: string) => `${farmId}_${day}_${code}`.replace(/[^A-Za-z0-9_-]/g, '_');
+
+  if (want && !had) {
+    const rules = selectRules(await loadFeeRules(db), {
+      farmId, buyerId, fulfillment: fulfillmentOf(order), day: centralDay(new Date()), farmPickup: true,
+    }).apply.filter((f) => f.applies_to === 'farm_pickup');
+    const fees: FeeSnapshot[] = [];
+    for (const f of rules) {
+      if (f.per !== 'farm_pickup_day') { fees.push(f); continue; }
+      // One fee per farm per pickup day: the first order claims it. A claim held
+      // by an order that was cancelled or went back to drop-off is free again.
+      const dref = db.collection('farm_pickup_day_fees').doc(dayKey(f.code));
+      const holder = (await dref.get()).data()?.order_id as string | undefined;
+      let holderGone = false;
+      if (holder && holder !== order.id) {
+        const h = await getOrder(env, holder);
+        holderGone = h.state === 'CANCELED' || h.metadata?.farm_pickup !== 'requested';
+      }
+      const mine = await db.runTransaction(async (tx) => {
+        const current = (await tx.get(dref)).data()?.order_id as string | undefined;
+        if (current === order.id) return true;
+        if (current && !(current === holder && holderGone)) return false;
+        tx.set(dref, { order_id: order.id, farm_id: farmId, pickup_day: day, code: f.code, claimed_at: new Date() });
+        return true;
+      });
+      if (mine) fees.push(f);
+    }
+    order = await updateOrder(env, order, { metadata: { ...(order.metadata ?? {}), farm_pickup: 'requested', pickup_day: day } });
+    if (terms) await ref.update({ farm_pickup: { requested_at: new Date(), pickup_day: day, fees } });
+  } else if (!want && had) {
+    for (const f of ((terms?.farm_pickup?.fees ?? []) as FeeSnapshot[]).filter((x) => x.per === 'farm_pickup_day')) {
+      const dref = db.collection('farm_pickup_day_fees').doc(dayKey(f.code));
+      if ((await dref.get()).data()?.order_id === order.id) await dref.delete();
+    }
+    order = await updateOrder(env, order, { metadata: { ...(order.metadata ?? {}), farm_pickup: 'dropoff' } });
+    if (terms) await ref.update({ farm_pickup: null });
+  }
+
+  const pickupFees = want ? (((await ref.get()).data()?.farm_pickup?.fees ?? []) as FeeSnapshot[]) : [];
+  return {
+    success: true,
+    order: summary(order),
+    farm_pickup: want,
+    pickup_day: want ? day : null,
+    pickup_fees: pickupFees.map((f) => ({ name: f.name, percent: f.percent, flat: f.flat_cents == null ? null : f.flat_cents / 100 })),
+    message: want
+      ? `SJCA will collect order ${order.reference_id ?? order.id} from the farm${pickupFees.length ? '. The pickup fee comes off the farm payout' : ''}.`
+      : `Order ${order.reference_id ?? order.id} will be dropped off at Little Farm Stop by the farm.`,
+  };
+}
+
 export async function squareOrderUpdate(input: Record<string, unknown>, ctx: ToolContext) {
   const { env, userId } = ctx;
+  if (input.farm_pickup !== undefined && input.farm_pickup !== null) {
+    const pick = await squareOrderPickup(input, ctx);
+    if ('error' in pick || (!input.status && !input.notes && !input.received_items)) return pick;
+  }
   let order = await getOrder(env, String(input.order_id));
   const farmId = order.metadata?.farm_id;
   const buyerId = order.metadata?.buyer_id;

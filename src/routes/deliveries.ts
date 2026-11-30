@@ -1,9 +1,38 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { authenticate, requireRole } from '../middleware/rbac.js';
+import { loadSchedule, nextBuyerDays } from '../services/schedule.js';
+import { squareEnabled } from '../services/square.js';
+import { webDeliveries } from '../services/square-web.js';
 
 export async function deliveryRoutes(app: FastifyInstance) {
+  const auth = authenticate(app);
+
+  // GET /api/deliveries/trips — farm pickups and buyer deliveries to make, from Square.
+  app.get('/trips', { preHandler: [auth] }, async (request, reply) => {
+    if (!squareEnabled(app.env)) return reply.badRequest('Square is not configured');
+    return webDeliveries(app.db, app.env, request.authUser!);
+  });
+
+  // GET /api/deliveries/days — SJCA's set days, for farms and buyers to see.
+  app.get('/days', { preHandler: [auth] }, async () => {
+    const schedule = await loadSchedule(app.db);
+    return {
+      schedule: schedule && {
+        dropoff_days: schedule.dropoff_days, dropoff_window: schedule.dropoff_window,
+        pickup_days: schedule.pickup_days, pickup_window: schedule.pickup_window,
+        buyer_days: schedule.buyer_days, buyer_window: schedule.buyer_window,
+        cutoff_hours: schedule.cutoff_hours,
+      },
+      next_days: schedule ? nextBuyerDays(schedule, new Date(), 3) : [],
+    };
+  });
+
+  // Old delivery records (before Square). Staff only.
+  const adminOnly = requireRole('admin');
+
   // GET /api/deliveries?farm_id=&market_id=
-  app.get<{ Querystring: Record<string, string> }>('/', async (request) => {
+  app.get<{ Querystring: Record<string, string> }>('/', { preHandler: [auth, adminOnly] }, async (request) => {
     const { farm_id, market_id } = request.query;
 
     let query: FirebaseFirestore.Query = app.db.collection('deliveries');
@@ -44,7 +73,7 @@ export async function deliveryRoutes(app: FastifyInstance) {
   });
 
   // PUT /api/deliveries/:id/status
-  app.put<{ Params: { id: string } }>('/:id/status', async (request, reply) => {
+  app.put<{ Params: { id: string } }>('/:id/status', { preHandler: [auth, adminOnly] }, async (request, reply) => {
     const schema = z.object({
       status: z.enum(['scheduled', 'in_transit', 'completed', 'failed']),
     });

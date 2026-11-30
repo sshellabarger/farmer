@@ -6,7 +6,7 @@ import { authenticate, requireOrderParty, requireOrderCreateParty } from '../mid
 import { byDateDesc } from '../utils/sort.js';
 import { v4 as uuid } from 'uuid';
 import { squareEnabled } from '../services/square.js';
-import { sendWebError, webOrderDetail, webOrders, webOrderStatus } from '../services/square-web.js';
+import { sendWebError, webOrderDetail, webOrderPickup, webOrders, webOrderStatus } from '../services/square-web.js';
 
 export async function orderRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -259,6 +259,19 @@ export async function orderRoutes(app: FastifyInstance) {
     await ref.update(updates);
     const updated = await ref.get();
     return { id: updated.id, ...updated.data() };
+  });
+
+  // PATCH /api/orders/:id/pickup — the farm drops the order off (false) or asks SJCA to collect it (true).
+  app.patch<{ Params: { id: string } }>('/:id/pickup', {
+    preHandler: [auth, orderParty],
+  }, async (request, reply) => {
+    if (!squareEnabled(app.env)) return reply.badRequest('Farm pickups need Square');
+    const { pickup } = z.object({ pickup: z.boolean() }).parse(request.body);
+    try {
+      return await webOrderPickup(app.db, app.env, request.authUser!, request.params.id, pickup);
+    } catch (err) {
+      return sendWebError(reply, err);
+    }
   });
 
   // PATCH /api/orders/:id/status

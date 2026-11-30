@@ -15,16 +15,22 @@ import type { Firestore } from 'firebase-admin/firestore';
  */
 
 export type FeePayer = 'buyer' | 'farmer';
-/** `delivery` rules apply only to delivery orders. */
-export type FeeAppliesTo = 'all' | 'delivery';
+/**
+ * `delivery` rules apply only to delivery orders. `farm_pickup` rules apply
+ * only when the farm asks SJCA to collect its order instead of dropping it
+ * off at Little Farm Stop; they are always paid by the farm.
+ */
+export type FeeAppliesTo = 'all' | 'delivery' | 'farm_pickup';
 /**
  * `order`: charged on every order.
  * `buyer_delivery_day`: charged once per buyer per delivery day, on the first
  * order checked in that day. FarmLink keeps one farm per Square order, so a
  * buyer ordering from three farms would otherwise pay three delivery fees.
  * Only buyer-paid rules can use it.
+ * `farm_pickup_day`: charged once per farm per pickup day, so a farm with
+ * three orders collected on one trip pays one pickup fee.
  */
-export type FeePer = 'order' | 'buyer_delivery_day';
+export type FeePer = 'order' | 'buyer_delivery_day' | 'farm_pickup_day';
 
 export interface FeeRule {
   id: string;
@@ -67,6 +73,8 @@ export function validateRule(rule: FeeRule): string[] {
   if (rule.flat_cents !== null && rule.flat_cents !== undefined && !(Number.isInteger(rule.flat_cents) && rule.flat_cents > 0)) out.push('flat_cents must be a whole number of cents above 0');
   if (rule.per === 'buyer_delivery_day' && rule.payer !== 'buyer') out.push('only buyer-paid fees can be charged once per delivery day');
   if (rule.per === 'buyer_delivery_day' && rule.applies_to !== 'delivery') out.push('a once-per-delivery-day fee must apply to delivery orders only');
+  if (rule.applies_to === 'farm_pickup' && rule.payer !== 'farmer') out.push('a farm pickup fee is paid by the farm');
+  if (rule.per === 'farm_pickup_day' && rule.applies_to !== 'farm_pickup') out.push('a once-per-pickup-day fee must apply to farm pickups only');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(rule.effective_from ?? '')) out.push('effective_from must be YYYY-MM-DD');
   if (rule.effective_to && !/^\d{4}-\d{2}-\d{2}$/.test(rule.effective_to)) out.push('effective_to must be YYYY-MM-DD');
   return out;
@@ -81,7 +89,7 @@ const specificity = (r: FeeRule) => (r.farm_id ? 1 : 0) + (r.buyer_id ? 2 : 0);
  */
 export function selectRules(
   rules: FeeRule[],
-  order: { farmId: string; buyerId: string; fulfillment: Fulfillment; day: string },
+  order: { farmId: string; buyerId: string; fulfillment: Fulfillment; day: string; farmPickup?: boolean },
 ): { apply: FeeSnapshot[]; skipped: Array<{ id: string; reason: string }> } {
   const inScope = rules.filter((r) =>
     r.active &&
@@ -99,6 +107,7 @@ export function selectRules(
   const skipped: Array<{ id: string; reason: string }> = [];
   for (const r of byCode.values()) {
     if (r.applies_to === 'delivery' && order.fulfillment !== 'delivery') continue;
+    if (r.applies_to === 'farm_pickup' && !order.farmPickup) continue;
     if (isPlaceholder(r)) { skipped.push({ id: r.id, reason: 'amount not set yet' }); continue; }
     const problems = validateRule(r);
     if (problems.length) { skipped.push({ id: r.id, reason: problems.join('; ') }); continue; }

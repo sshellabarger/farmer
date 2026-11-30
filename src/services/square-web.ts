@@ -3,7 +3,9 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { Env } from '../config/env.js';
 import type { AuthUser } from '../middleware/rbac.js';
 import { linked, squareStockRows, type LinkedFarm, type StockRow } from '../tools/inventory-square.js';
-import { squareOrderQuery, squareOrderUpdate, summary } from '../tools/orders-square.js';
+import { squareOrderPickup, squareOrderQuery, squareOrderUpdate, summary } from '../tools/orders-square.js';
+import { orderStatus } from './order-notify.js';
+import { centralDay } from '../utils/central-time.js';
 import { classifyFreshness, validateHarvestDate } from '../utils/freshness.js';
 import {
   archiveItem, committedQuantities, getOrder, getStockCounts, searchOrders, setStockCount, setVariationPrice, squareRequest,
@@ -222,6 +224,14 @@ export async function webOrderDetail(db: Firestore, env: Env, user: AuthUser, or
     market_location: market.location,
     delivery_pref: s.fulfillment,
     created_at: s.order_date,
+    // The buyer's day, and how the order reaches Little Farm Stop.
+    buyer_day: s.scheduled_at ? centralDay(new Date(s.scheduled_at)) : null,
+    dropoff_day: order.metadata?.dropoff_day ?? null,
+    pickup_day: s.farm_pickup ? order.metadata?.pickup_day ?? null : null,
+    can_choose_pickup:
+      (user.role === 'admin' || user.farmId === farmId) &&
+      ['pending', 'confirmed'].includes(s.status) &&
+      !order.metadata?.invoice_id,
     items: (order.line_items ?? []).map((li) => ({
       id: li.uid,
       inventory_id: li.catalog_object_id ?? null,
@@ -277,4 +287,84 @@ export async function availableCounts(db: Firestore, env: Env, farmIds: string[]
   const out = new Map<string, number>();
   for (const r of await squareStockRows(db, env, farms)) out.set(r.farm_id, (out.get(r.farm_id) ?? 0) + 1);
   return out;
+}
+
+// ---- Drop-off, farm pickups and buyer deliveries ----
+
+/** The farm's drop-off or pickup choice, from the order sheet. */
+export async function webOrderPickup(db: Firestore, env: Env, user: AuthUser, orderId: string, pickup: boolean) {
+  const res = await squareOrderPickup({ order_id: orderId, farm_pickup: pickup }, { db, env, userId: user.id, phone: user.phone ?? '' });
+  if ('error' in res && res.error) throw new WebError(res.error === 'not_allowed' ? 403 : 409, res.message ?? String(res.error));
+  return res;
+}
+
+function addressText(doc: FirebaseFirestore.DocumentData | undefined): string | null {
+  const a = doc?.physical_address;
+  if (a?.street && a?.city) return [a.street, a.city, a.state, a.zip].filter(Boolean).join(', ');
+  return (doc?.location as string) || null;
+}
+
+/**
+ * What moves on each day. Coming in: open orders not yet checked in at Little
+ * Farm Stop, dropped off by the farm or collected by SJCA. Going out: open
+ * delivery orders not yet delivered. An admin sees both; a farm sees its own
+ * coming in and a buyer its own deliveries.
+ */
+export async function webDeliveries(db: Firestore, env: Env, user: AuthUser) {
+  const admin = user.role === 'admin';
+  const open = (await searchOrders(env, { states: ['OPEN'] })).filter((o) => o.metadata?.farm_id && o.metadata?.buyer_id && !o.metadata?.test);
+
+  const cache = new Map<string, FirebaseFirestore.DocumentData | undefined>();
+  const load = async (col: 'farms' | 'markets', id: string) => {
+    const k = `${col}/${id}`;
+    if (!cache.has(k)) cache.set(k, (await db.collection(col).doc(id).get()).data());
+    return cache.get(k);
+  };
+
+  const comingIn = [];
+  const buyerDeliveries = [];
+  for (const o of open) {
+    const s = summary(o);
+    const farmId = o.metadata!.farm_id;
+    const buyerId = o.metadata!.buyer_id;
+    const status = orderStatus(o);
+    const base = { order_id: o.id, order_number: s.order_number, status, total: s.total, items: s.items.length };
+
+    // Not yet checked in at Little Farm Stop: the farm drops it off, or SJCA collects it.
+    if (['pending', 'confirmed'].includes(status) && (admin || user.farmId === farmId)) {
+      const pickup = o.metadata?.farm_pickup === 'requested';
+      const farm = await load('farms', farmId);
+      comingIn.push({
+        ...base,
+        how: pickup ? 'pickup' : 'dropoff',
+        day: (pickup ? o.metadata?.pickup_day : o.metadata?.dropoff_day) ?? null,
+        farm_id: farmId,
+        farm_name: farm?.name ?? 'Unknown',
+        farm_phone: admin ? farm?.phone ?? null : undefined,
+        farm_address: pickup ? addressText(farm) : null,
+      });
+    }
+
+    if (s.fulfillment === 'delivery' && ['pending', 'confirmed', 'in_transit'].includes(status) && (admin || user.marketId === buyerId)) {
+      const buyer = await load('markets', buyerId);
+      const farm = await load('farms', farmId);
+      buyerDeliveries.push({
+        ...base,
+        day: s.scheduled_at ? centralDay(new Date(s.scheduled_at)) : null,
+        scheduled_at: s.scheduled_at,
+        buyer_id: buyerId,
+        buyer_name: buyer?.name ?? 'Unknown',
+        buyer_phone: admin ? buyer?.phone ?? null : undefined,
+        buyer_address: addressText(buyer),
+        farm_name: farm?.name ?? 'Unknown',
+        // Ready to go out once checked in at the store.
+        ready: status === 'in_transit',
+      });
+    }
+  }
+
+  const byDay = (a: { day: string | null }, b: { day: string | null }) => String(a.day ?? '9999').localeCompare(String(b.day ?? '9999'));
+  comingIn.sort(byDay);
+  buyerDeliveries.sort(byDay);
+  return { coming_in: comingIn, going_out: buyerDeliveries };
 }

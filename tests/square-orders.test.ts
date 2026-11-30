@@ -227,6 +227,69 @@ describe('square orders', () => {
     });
   });
 
+  describe('standard days', () => {
+    const days = {
+      dropoff_days: ['tuesday', 'thursday'], dropoff_window: null, pickup_days: ['tuesday', 'thursday'], pickup_window: null,
+      buyer_days: ['wednesday', 'friday'], buyer_window: null, cutoff_hours: 24,
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-30T01:30:00Z')); // Sunday 7:30 PM Central
+      store.set('wholesale_settings/schedule', days);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('sets a new order to the next buyer day and the farm drop-off before it', async () => {
+      const res: any = await orderCreate(order, ctx('buyer1'));
+      expect(res).toMatchObject({ success: true, store_pickup_day: '2026-12-02', farm_dropoff_day: '2026-12-01' });
+      const body = created()!.body.order;
+      expect(body.metadata).toMatchObject({ dropoff_day: '2026-12-01' });
+      expect(body.fulfillments[0].pickup_details.pickup_at).toBe('2026-12-02T18:00:00.000Z');
+      expect(store.get('wholesale_orders/ORDER1')).toMatchObject({ buyer_day: '2026-12-02', dropoff_day: '2026-12-01' });
+    });
+
+    it('refuses a day that is not a delivery day and offers the next ones', async () => {
+      const res: any = await orderCreate({ ...order, delivery_date: '2026-12-01' }, ctx('buyer1'));
+      expect(res).toMatchObject({ error: 'not_a_buyer_day', next_days: ['2026-12-02', '2026-12-04', '2026-12-09'] });
+      expect(created()).toBeUndefined();
+    });
+
+    describe('farm pickup', () => {
+      const pickupFee = { code: 'farm-pickup', name: 'Farm pickup', percent: null, flat_cents: 500, payer: 'farmer', applies_to: 'farm_pickup', per: 'farm_pickup_day', effective_from: '2026-01-01', active: true };
+      beforeEach(() => {
+        stored = squareOrder({ metadata: { farm_id: 'f1', buyer_id: 'b1', dropoff_day: '2026-12-03' },
+          fulfillments: [{ uid: 'ful1', type: 'PICKUP', state: 'PROPOSED', pickup_details: { pickup_at: '2026-12-04T18:00:00Z' } }] }) as any;
+        store.set('wholesale_orders/ORDER1', { farm_id: 'f1', buyer_id: 'b1', fulfillment: 'pickup', fees: [] });
+        store.set('fee_rules/p', pickupFee);
+      });
+
+      it('is set for the last pickup day before the buyer day, with one fee per farm that day', async () => {
+        const res: any = await orderUpdate({ order_id: 'ORDER1', farm_pickup: true }, ctx('farmer1'));
+        expect(res).toMatchObject({ success: true, farm_pickup: true, pickup_day: '2026-12-03' });
+        expect(stored.metadata).toMatchObject({ farm_pickup: 'requested', pickup_day: '2026-12-03' });
+        expect(store.get('farm_pickup_day_fees/f1_2026-12-03_farm-pickup')).toMatchObject({ order_id: 'ORDER1' });
+        const terms = updates.find((u) => u.key === 'wholesale_orders/ORDER1')!.data as any;
+        expect(terms.farm_pickup.fees.map((f: any) => f.code)).toEqual(['farm-pickup']);
+      });
+
+      it('gives up the day fee when the farm goes back to dropping off', async () => {
+        await orderUpdate({ order_id: 'ORDER1', farm_pickup: true }, ctx('farmer1'));
+        store.set('wholesale_orders/ORDER1', { farm_id: 'f1', farm_pickup: { fees: [{ ...pickupFee, id: 'p' }] } });
+        const res: any = await orderUpdate({ order_id: 'ORDER1', farm_pickup: false }, ctx('farmer1'));
+        expect(res).toMatchObject({ success: true, farm_pickup: false });
+        expect(stored.metadata).toMatchObject({ farm_pickup: 'dropoff' });
+        expect(store.has('farm_pickup_day_fees/f1_2026-12-03_farm-pickup')).toBe(false);
+      });
+
+      it('is refused when no pickup day is left, and for buyers', async () => {
+        store.set('wholesale_settings/schedule', { ...days, pickup_days: ['monday'] });
+        expect(await orderUpdate({ order_id: 'ORDER1', farm_pickup: true }, ctx('farmer1'))).toMatchObject({ error: 'no_pickup_day' });
+        expect(await orderUpdate({ order_id: 'ORDER1', farm_pickup: true }, ctx('buyer1'))).toMatchObject({ error: 'not_allowed' });
+        expect(stored.metadata?.farm_pickup).toBeUndefined();
+      });
+    });
+  });
+
   it('counts stock already promised on open orders', async () => {
     openOrders = [squareOrder({ line_items: [{ uid: 'x', quantity: '17', catalog_object_id: 'VAR1' }] })];
     const res: any = await orderCreate(order, ctx('buyer1'));

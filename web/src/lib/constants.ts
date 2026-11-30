@@ -10,4 +10,5 @@ export function smsHref(body?: string): string {
   return `sms:${FARMLINK_NUMBER_E164}?&body=${encodeURIComponent(body)}`;
 }
 
+export const DEPOT_NAME = 'Little Farm Stop';
 export const DEPOT_ADDRESS = '10301 N Rodney Parham Rd, STE C1, Little Rock, AR 72227';

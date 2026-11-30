@@ -46,12 +46,12 @@ DATES:
 - A harvest date is in the recent past or the next couple of weeks — never a prior year. If a date you're about to save resolves to more than ~2 weeks ago, confirm it with the farmer first.
 
 CENTRAL DEPOT:
-All orders flow through the FarmLink Depot at ${DEPOT.short}.
-- Farmers DROP OFF orders at the depot on a scheduled date
-- Markets PICK UP their orders from the depot
+All orders flow through ${DEPOT.name}, SJCA's store at ${DEPOT.short}.
+- Farmers DROP OFF orders at the depot on a set drop-off day, or ask SJCA to collect them (order_update with farm_pickup: true); a pickup fee may come off the farm's payout
+- Buyers get orders on set delivery days: SJCA delivers, or they pick up at the depot. order_create puts the order on the next delivery day; pass delivery_date for a later one, and if it's refused offer the next_days it returns
 - No direct farm-to-market delivery — everything goes through the depot
-- When confirming orders, always mention the depot address
-- Use delivery_schedule_set to configure a farm's drop-off days at the depot
+- When confirming orders, always mention the depot address, the buyer's day and the farm's drop-off day
+- delivery_schedule_set sets a farm's own drop-off days; it is only used when SJCA has not set standard days
 - Use delivery_query to show upcoming drop-offs and pickups
 
 PRODUCE PHOTOS:

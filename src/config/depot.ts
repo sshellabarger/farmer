@@ -1,15 +1,10 @@
 /**
- * Central depot / hub location.
- *
- * All orders flow through this single location:
- *   Farmer → delivers to depot on a chosen date
- *   Market → picks up from depot
- *
- * This eliminates per-order address coordination and simplifies logistics
- * to a two-step process with one shared address.
+ * Little Farm Stop, SJCA's store and the hub every wholesale order goes through:
+ *   Farm → drops off on a set drop-off day, or SJCA collects it on a pickup day
+ *   Buyer → picks up at the store, or SJCA delivers on a set delivery day
  */
 export const DEPOT = {
-  name: 'FarmLink Depot',
+  name: 'Little Farm Stop',
   street: '10301 North Rodney Parham Road',
   suite: 'STE C1',
   city: 'Little Rock',

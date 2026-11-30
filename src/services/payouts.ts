@@ -79,11 +79,16 @@ export function farmerSubtotalCents(order: SquareOrder): number {
 }
 
 /** One order's payout line, from its saved terms. */
-export function payoutForOrder(order: SquareOrder, terms: { fees?: FeeSnapshot[]; fulfillment?: string } | undefined): PayoutOrder {
+export function payoutForOrder(
+  order: SquareOrder,
+  terms: { fees?: FeeSnapshot[]; fulfillment?: string; farm_pickup?: { fees?: FeeSnapshot[] } | null } | undefined,
+): PayoutOrder {
   const gross = farmerSubtotalCents(order);
-  const fees = (terms?.fees ?? [])
-    .filter((f) => f.payer === 'farmer' && f.per === 'order' && (f.applies_to === 'all' || terms?.fulfillment === 'delivery'))
-    .map((f) => ({ name: f.name, cents: feeAmount(f, gross) }));
+  const fees = [
+    ...(terms?.fees ?? []).filter((f) => f.payer === 'farmer' && f.per === 'order' && (f.applies_to === 'all' || (f.applies_to === 'delivery' && terms?.fulfillment === 'delivery'))),
+    // Pickup fees were settled when the farm asked for the pickup (one per pickup day where set so).
+    ...(terms?.farm_pickup?.fees ?? []).filter((f) => f.payer === 'farmer'),
+  ].map((f) => ({ name: f.name, cents: feeAmount(f, gross) }));
   const feeTotal = fees.reduce((s, f) => s + f.cents, 0);
   return {
     order_id: order.id,
@@ -134,7 +139,7 @@ export async function buildWeeklyPayout(db: Firestore, env: Env, run: Date = new
   for (const order of completed) {
     const termsDoc = await db.collection('wholesale_orders').doc(order.id).get();
     if (!termsDoc.exists) missingTerms.push(order.reference_id ?? order.id);
-    const line = payoutForOrder(order, termsDoc.data() as { fees?: FeeSnapshot[]; fulfillment?: string } | undefined);
+    const line = payoutForOrder(order, termsDoc.data() as Parameters<typeof payoutForOrder>[1]);
     const farmId = order.metadata!.farm_id;
     byFarm.set(farmId, [...(byFarm.get(farmId) ?? []), line]);
   }

@@ -5,6 +5,7 @@ import { loadFeeRules, validateRule, type FeeRule } from '../services/fees.js';
 import { checkTaxExempt } from '../services/tax-exempt.js';
 import { buildWeeklyPayout } from '../services/payouts.js';
 import { squareEnabled } from '../services/square.js';
+import { loadSchedule, nextBuyerDays, validateSchedule, WEEKDAYS, type WholesaleSchedule } from '../services/schedule.js';
 
 /**
  * SJCA staff tools for wholesale (admin only): fee rules, buyer tax
@@ -19,8 +20,8 @@ const feeRuleSchema = z.object({
   percent: z.number().gt(0).lt(100).nullable(),
   flat_cents: z.number().int().positive().nullable(),
   payer: z.enum(['buyer', 'farmer']),
-  applies_to: z.enum(['all', 'delivery']),
-  per: z.enum(['order', 'buyer_delivery_day']),
+  applies_to: z.enum(['all', 'delivery', 'farm_pickup']),
+  per: z.enum(['order', 'buyer_delivery_day', 'farm_pickup_day']),
   farm_id: z.string().nullable().optional(),
   buyer_id: z.string().nullable().optional(),
   effective_from: day,
@@ -57,6 +58,28 @@ export async function wholesaleAdminRoutes(app: FastifyInstance) {
     if (problems.length) return reply.status(400).send({ error: `This fee can't be saved: ${problems.join('; ')}.`, problems });
     await app.db.collection('fee_rules').doc(id).set({ ...body, updated_by: request.authUser!.id, updated_at: new Date() });
     return { success: true, rule };
+  });
+
+  // ─── Standard days: farm drop-off, SJCA pickup, buyer delivery ───
+  app.get('/schedule', pre, async () => {
+    const schedule = await loadSchedule(app.db);
+    const raw = (await app.db.collection('wholesale_settings').doc('schedule').get()).data() ?? null;
+    return { schedule: raw ? { ...raw, updated_at: undefined } : null, next_days: schedule ? nextBuyerDays(schedule, new Date(), 4) : [] };
+  });
+
+  app.put('/schedule', pre, async (request, reply) => {
+    const days = z.array(z.enum(WEEKDAYS)).max(7);
+    const win = z.string().max(40).nullable();
+    const body: WholesaleSchedule = z.object({
+      dropoff_days: days, dropoff_window: win,
+      pickup_days: days, pickup_window: win,
+      buyer_days: days, buyer_window: win,
+      cutoff_hours: z.number().int().min(0).max(168),
+    }).parse(request.body);
+    const problems = validateSchedule(body);
+    if (problems.length) return reply.status(400).send({ error: `These days can't be saved: ${problems.join('; ')}.`, problems });
+    await app.db.collection('wholesale_settings').doc('schedule').set({ ...body, updated_by: request.authUser!.id, updated_at: new Date() });
+    return { success: true, schedule: body, next_days: nextBuyerDays(body, new Date(), 4) };
   });
 
   // ─── Buyer tax-exempt certificates ───

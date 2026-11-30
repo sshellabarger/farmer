@@ -64,6 +64,11 @@ export default function SettingsPage() {
   const [marketLocation, setMarketLocation] = useState('');
   const [marketType, setMarketType] = useState('grocery');
   const [marketDeliveryPref, setMarketDeliveryPref] = useState('either');
+  const [sjcaDays, setSjcaDays] = useState<SjcaSchedule | null>(null);
+
+  useEffect(() => {
+    api.getDeliveryDays().then((r) => setSjcaDays(r.schedule ?? null)).catch(() => setSjcaDays(null));
+  }, []);
   const [marketPhone, setMarketPhone] = useState('');
   const [marketEmail, setMarketEmail] = useState('');
   const [marketDescription, setMarketDescription] = useState('');
@@ -313,6 +318,7 @@ export default function SettingsPage() {
             </SectionCard>
 
             <SectionCard title="Physical Address">
+              <p className="text-sm text-earth-500 mb-3">Little Farm Stop collects from this address when you ask for a pickup.</p>
               <AddressForm address={farmPhysical} onChange={setFarmPhysical} />
             </SectionCard>
 
@@ -331,9 +337,15 @@ export default function SettingsPage() {
               )}
             </SectionCard>
 
-            <SectionCard title="Delivery Schedule">
-              <p className="text-sm text-earth-500 mb-3">Set the days and times you deliver or are available for pickup.</p>
-              <DeliveryScheduleEditor schedule={farmDeliverySchedule} onChange={setFarmDeliverySchedule} />
+            <SectionCard title="Drop-off Days">
+              {sjcaDays ? (
+                <SjcaDays days={sjcaDays} />
+              ) : (
+                <>
+                  <p className="text-sm text-earth-500 mb-3">Set the days and times you can bring orders to Little Farm Stop.</p>
+                  <DeliveryScheduleEditor schedule={farmDeliverySchedule} onChange={setFarmDeliverySchedule} />
+                </>
+              )}
             </SectionCard>
 
             <SectionCard title="Additional Contacts">
@@ -375,9 +387,9 @@ export default function SettingsPage() {
                       value={marketDeliveryPref}
                       onChange={setMarketDeliveryPref}
                       options={[
-                        { value: 'pickup', label: 'Pickup' },
-                        { value: 'delivery', label: 'Delivery' },
-                        { value: 'either', label: 'Either' },
+                        { value: 'pickup', label: 'Pick up at Little Farm Stop' },
+                        { value: 'delivery', label: 'Delivered by Little Farm Stop (delivery fee)' },
+                        { value: 'either', label: 'No preference' },
                       ]}
                     />
                   </div>
@@ -394,6 +406,7 @@ export default function SettingsPage() {
             </SectionCard>
 
             <SectionCard title="Physical Address">
+              <p className="text-sm text-earth-500 mb-3">Little Farm Stop delivers to this address.</p>
               <AddressForm address={marketPhysical} onChange={setMarketPhysical} />
             </SectionCard>
 
@@ -645,6 +658,37 @@ const DAY_LABELS: Record<string, string> = {
   monday: 'Mon', tuesday: 'Tue', wednesday: 'Wed', thursday: 'Thu',
   friday: 'Fri', saturday: 'Sat', sunday: 'Sun',
 };
+
+interface SjcaSchedule {
+  dropoff_days: string[]; dropoff_window: string | null;
+  pickup_days: string[]; pickup_window: string | null;
+  buyer_days: string[]; buyer_window: string | null;
+  cutoff_hours: number;
+}
+
+const dayList = (days: string[]) =>
+  DAYS.filter((d) => days.includes(d)).map((d) => d[0].toUpperCase() + d.slice(1)).join(' and ') || 'None set';
+
+/** Read-only: Little Farm Stop's set days, which every order follows. */
+function SjcaDays({ days }: { days: SjcaSchedule }) {
+  const line = (title: string, list: string[], window: string | null) => (
+    <div className="flex flex-wrap justify-between gap-2 py-2 border-t border-earth-100 first:border-t-0 text-sm">
+      <span className="font-semibold text-earth-700">{title}</span>
+      <span className="text-earth-600">{dayList(list)}{window ? `, ${window}` : ''}</span>
+    </div>
+  );
+  return (
+    <div>
+      <p className="text-sm text-earth-500 mb-3">
+        Little Farm Stop sets these days for every farm. Bring each order in on its drop-off day, or ask for a pickup on the order and Little Farm Stop will collect it from your farm address. A pickup fee may come off your payout.
+      </p>
+      {line('Drop-off at Little Farm Stop', days.dropoff_days, days.dropoff_window)}
+      {line('Pickup from your farm', days.pickup_days, days.pickup_window)}
+      {line('Buyers get orders', days.buyer_days, days.buyer_window)}
+      <p className="text-xs text-earth-400 mt-2">Orders must be placed at least {days.cutoff_hours} hours before the farm day.</p>
+    </div>
+  );
+}
 
 function DeliveryScheduleEditor({
   schedule,

@@ -112,6 +112,26 @@ describe('payout per order', () => {
   });
 });
 
+describe('farm pickup fees', () => {
+  const pickupFee = rule({ id: 'p', code: 'farm-pickup', name: 'Farm pickup', percent: null, flat_cents: 500, payer: 'farmer', applies_to: 'farm_pickup', per: 'farm_pickup_day' });
+
+  it('must be paid by the farm, and once-per-pickup-day only for pickups', () => {
+    expect(validateRule(pickupFee)).toEqual([]);
+    expect(validateRule({ ...pickupFee, payer: 'buyer' }).length).toBeGreaterThan(0);
+    expect(validateRule({ ...pickupFee, applies_to: 'all' }).length).toBeGreaterThan(0);
+  });
+
+  it('applies only when the farm asked for a pickup', () => {
+    expect(selectRules([pickupFee], order).apply).toEqual([]);
+    expect(selectRules([pickupFee], { ...order, farmPickup: true }).apply.map((f) => f.id)).toEqual(['p']);
+  });
+
+  it('comes off the payout when the order was collected', () => {
+    const terms = { fees: [], fulfillment: 'pickup', farm_pickup: { fees: [pickupFee] } };
+    expect(payoutForOrder(sqOrder() as any, terms as any)).toMatchObject({ gross: 25, net: 20, fees: [{ name: 'Farm pickup', amount: 5 }] });
+  });
+});
+
 describe('weekly payout run', () => {
   afterEach(() => vi.unstubAllGlobals());
 

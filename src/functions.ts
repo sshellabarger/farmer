@@ -156,6 +156,10 @@ export const processRecurringOrders = onSchedule(
     const db = getDb();
     const env = getEnv();
     try {
+      // Standing orders still write the old order records, which Square-based
+      // ordering never sees, so they are paused while Square is on.
+      const { squareEnabled } = await import('./services/square.js');
+      if (squareEnabled(env)) { console.log('Recurring orders: skipped (wholesale runs on Square)'); return; }
       const { processRecurringOrders: process } = await import('./services/recurring-orders.js');
       const result = await process(db, env);
       console.log(`Recurring orders: ${result.processed} processed, ${result.created} created, ${result.skipped} skipped`);

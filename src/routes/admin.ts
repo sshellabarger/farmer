@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/rbac.js';
 import { sendSms } from '../services/sms.js';
+import { searchOrders, squareEnabled } from '../services/square.js';
+import { allStock } from '../services/square-web.js';
 
 export async function adminRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -14,6 +16,22 @@ export async function adminRoutes(app: FastifyInstance) {
   }, async () => {
     const usersSnap = await app.db.collection('users').get();
     const users: any[] = [];
+
+    // With Square on, orders and listings live in Square: count them once here.
+    let sq: { orders: Map<string, number>; listings: Map<string, number> } | null = null;
+    if (squareEnabled(app.env)) {
+      sq = { orders: new Map(), listings: new Map() };
+      try {
+        const orders = await searchOrders(app.env, { states: ['OPEN', 'COMPLETED', 'CANCELED'] });
+        for (const o of orders) {
+          if (!o.metadata?.farm_id || o.metadata?.test) continue;
+          for (const k of [`f:${o.metadata.farm_id}`, `b:${o.metadata.buyer_id}`]) sq.orders.set(k, (sq.orders.get(k) ?? 0) + 1);
+        }
+        for (const row of (await allStock(app.db, app.env, { status: 'available' })).inventory) sq.listings.set(row.farm_id, (sq.listings.get(row.farm_id) ?? 0) + 1);
+      } catch (err) {
+        console.error('[admin] Square counts failed:', err instanceof Error ? err.message : err);
+      }
+    }
 
     for (const doc of usersSnap.docs) {
       const u = doc.data();
@@ -41,18 +59,22 @@ export async function adminRoutes(app: FastifyInstance) {
 
       // Count orders (as farm or market)
       let orderCount = 0;
-      if (farm) {
+      if (sq) {
+        orderCount = (farm ? sq.orders.get(`f:${farm.id}`) ?? 0 : 0) + (market ? sq.orders.get(`b:${market.id}`) ?? 0 : 0);
+      } else if (farm) {
         const farmOrders = await app.db.collection('orders').where('farm_id', '==', farm.id).get();
         orderCount += farmOrders.size;
       }
-      if (market) {
+      if (!sq && market) {
         const marketOrders = await app.db.collection('orders').where('market_id', '==', market.id).get();
         orderCount += marketOrders.size;
       }
 
       // Count inventory items (for farmers)
       let inventoryCount = 0;
-      if (farm) {
+      if (sq && farm) {
+        inventoryCount = sq.listings.get(farm.id) ?? 0;
+      } else if (farm) {
         const invSnap = await app.db.collection('inventory').where('farm_id', '==', farm.id).get();
         inventoryCount = invSnap.size;
       }

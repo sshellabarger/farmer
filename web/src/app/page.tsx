@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
 import { Header } from '@/components/header';
 import { PhoneSMS } from '@/components/phone-sms';
-import { FARMLINK_NUMBER_DISPLAY, smsHref, DEPOT_ADDRESS } from '@/lib/constants';
+import { FARMLINK_NUMBER_DISPLAY, smsHref, DEPOT_NAME, DEPOT_ADDRESS } from '@/lib/constants';
 
 const FARMER_SCRIPT = [
   { from: 'user', text: "Hey, I've got 100lb of Cherokee Tomatoes" },
@@ -24,7 +24,7 @@ const MARKET_SCRIPT = [
   { from: 'user', text: 'yes, 40lb' },
   { from: 'app', text: '40lb Cherokee Tomatoes @ $2.99/lb\nTotal: $119.60\n\nConfirm order?' },
   { from: 'user', text: 'yes' },
-  { from: 'app', text: 'Order confirmed! ✅\n\n📍 Pickup at FarmLink Depot\n10301 N Rodney Parham Rd, STE C1\n\nOrder #1247' },
+  { from: 'app', text: 'Order confirmed! ✅\n\n🚚 Delivered by Little Farm Stop on Wednesday\n\nOrder #1247' },
   { from: 'user', text: 'do they have any herbs?' },
   { from: 'app', text: 'Yes! Green Acres has:\n\n🌿 Fresh Basil — 20 bunches · $2.50/bunch\n🌿 Cilantro — 15 bunches · $1.75/bunch\n\nWant to add any to your order?' },
   { from: 'user', text: '10 basil' },
@@ -35,7 +35,7 @@ const PROOF_POINTS = [
   { val: '1 text', label: 'is all it takes to list your harvest' },
   { val: '< 30 sec', label: 'typical reply from the FarmLink AI' },
   { val: '7', label: 'revenue channels in one network' },
-  { val: '$0', label: 'cost to farmers during the pilot' },
+  { val: '$0', label: 'to sign up' },
 ];
 
 const STEPS = [
@@ -57,30 +57,28 @@ const STEPS = [
     step: '03',
     emoji: '📍',
     title: 'Drop off, get paid',
-    desc: 'Bring orders to the FarmLink Depot. Buyers pick up from the same spot. One address, zero coordination hassle.',
-    example: 'One depot · Drop-off and pickup same day',
+    desc: 'Bring orders to Little Farm Stop on set drop-off days, or ask for a pickup. Little Farm Stop gets every order to its buyer.',
+    example: 'Set days for drop-off, pickup and delivery',
   },
 ];
 
 const FARMER_BENEFITS = [
   'List inventory from the tractor seat — one text and it’s live',
   'Priority buyers get first pick; you control who sees what, and when',
-  'Standing orders repeat themselves — same items, same schedule',
+  'Drop off at Little Farm Stop, or ask for a pickup from your farm',
   'Seven revenue channels so no harvest goes to waste',
 ];
 
 const MARKET_BENEFITS = [
   'First pick of local harvests, delivered to your phone',
   'Order by reply — confirmations, totals, and pickup details in seconds',
-  'Standing orders for staples; substitutions handled by text',
-  'One depot pickup point — no farm-by-farm coordination',
+  'Delivery or store pickup on set days — no farm-by-farm coordination',
 ];
 
 const FEATURES = [
   { icon: 'msg', title: 'Natural conversations', desc: 'No commands to memorize. Text naturally and the AI handles pricing, inventory, orders, and more.' },
   { icon: 'zap', title: 'Priority notifications', desc: 'Rank your best buyers. They see listings first, with configurable delays before inventory goes wide.' },
-  { icon: 'repeat', title: 'Standing orders', desc: 'Recurring orders run themselves. Markets text a substitution or "skip" — that’s the whole workflow.' },
-  { icon: 'truck', title: 'One depot', desc: 'Farmers drop off, buyers pick up — one central Little Rock location instead of a dozen delivery runs.' },
+  { icon: 'truck', title: 'One hub', desc: 'Farms bring orders to Little Farm Stop, and Little Farm Stop delivers to buyers on set days. No dozen delivery runs.' },
   { icon: 'users', title: 'Every kind of buyer', desc: 'Restaurants, groceries, food hubs, food banks, schools, and co-ops — list once, reach the whole network.' },
   { icon: 'chart', title: 'A dashboard when you want it', desc: 'The web app shows inventory, orders, and your full message history. Same brain, same thread as your texts.' },
 ];
@@ -145,7 +143,7 @@ export default function LandingPage() {
             </h1>
             <p className="text-[16px] md:text-[18px] leading-relaxed text-text-soft mb-8 max-w-[460px]">
               FarmLink connects farmers with restaurants, groceries, food banks, and schools through
-              plain text messages. List inventory, take orders, drop off at one depot — all from the
+              plain text messages. List inventory, take orders, drop off at Little Farm Stop — all from the
               phone already in your pocket.
             </p>
             <div className="flex gap-3 flex-wrap items-center">
@@ -396,7 +394,7 @@ export default function LandingPage() {
               Your next sale is one text away.
             </h2>
             <p className="text-[15px] md:text-base mb-8" style={{ color: 'rgba(255,255,255,0.82)' }}>
-              Free during the Little Rock pilot. Setup takes five minutes — most of it is saying hello.
+              Free to sign up. Setup takes five minutes — most of it is saying hello.
             </p>
             <div className="flex gap-3 justify-center flex-wrap">
               <a
@@ -447,7 +445,7 @@ export default function LandingPage() {
               <div className="font-semibold text-[13px] text-text mb-3 uppercase tracking-wide">Reach us</div>
               <div className="flex flex-col gap-2">
                 <a href={smsHref()} className="text-[13.5px] font-semibold text-green-700 no-underline">📱 Text {FARMLINK_NUMBER_DISPLAY}</a>
-                <span className="text-[13.5px] text-text-soft">📍 FarmLink Depot · {DEPOT_ADDRESS}</span>
+                <span className="text-[13.5px] text-text-soft">📍 {DEPOT_NAME} · {DEPOT_ADDRESS}</span>
               </div>
             </div>
           </div>

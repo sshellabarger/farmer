@@ -6,6 +6,8 @@ import { api } from '@/lib/api';
 import { Header } from '@/components/header';
 import { useRouter } from 'next/navigation';
 import { FeeRulesAdmin } from '@/components/fee-rules-admin';
+import { DeliveryDaysAdmin } from '@/components/delivery-days-admin';
+import { DeliveriesAdmin } from '@/components/deliveries-admin';
 
 /* ─── Types ─── */
 interface UserRow {
@@ -33,7 +35,7 @@ interface Broadcast {
   created_at: string;
 }
 
-type Tab = 'utilization' | 'fees' | 'broadcast' | 'history';
+type Tab = 'utilization' | 'deliveries' | 'fees' | 'broadcast' | 'history';
 
 /* ─── Helpers ─── */
 function timeAgo(dateStr: string | null): string {
@@ -218,6 +220,7 @@ export default function AdminPage() {
         <div className="flex flex-wrap gap-2 mb-6">
           {([
             { id: 'utilization' as Tab, label: 'Utilization' },
+            { id: 'deliveries' as Tab, label: 'Deliveries' },
             { id: 'fees' as Tab, label: 'Fees & Delivery' },
             { id: 'broadcast' as Tab, label: 'Broadcast Message' },
             { id: 'history' as Tab, label: 'Broadcast History' },
@@ -236,7 +239,13 @@ export default function AdminPage() {
           ))}
         </div>
 
-        {tab === 'fees' && <FeeRulesAdmin />}
+        {tab === 'deliveries' && <DeliveriesAdmin />}
+        {tab === 'fees' && (
+          <div className="space-y-8">
+            <DeliveryDaysAdmin />
+            <FeeRulesAdmin />
+          </div>
+        )}
 
         {/* ══════ UTILIZATION TAB ══════ */}
         {tab === 'utilization' && (

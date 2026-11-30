@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { Header } from '@/components/header';
-import { FARMLINK_NUMBER_DISPLAY } from '@/lib/constants';
+import { FARMLINK_NUMBER_DISPLAY, DEPOT_ADDRESS } from '@/lib/constants';
 
 type Step = 'role' | 'details' | 'business' | 'verify';
 
@@ -121,7 +121,7 @@ function SignupContent() {
             {step === 'verify' ? 'Almost there' : 'Join the network'}
           </h1>
           <p className="text-[15px] text-text-soft m-0">
-            {step === 'role' && 'Free during the Little Rock pilot. Takes about two minutes.'}
+            {step === 'role' && 'Free to sign up. Takes about two minutes.'}
             {step === 'details' && 'Your contact information.'}
             {step === 'business' && `Tell us about your ${role === 'farmer' ? 'farm' : 'market'}.`}
             {step === 'verify' && 'Verify the phone number you’ll text from.'}
@@ -284,8 +284,8 @@ function SignupContent() {
                     <div className="flex items-start gap-2">
                       <span className="text-base mt-0.5">📍</span>
                       <div>
-                        <div className="text-xs font-bold text-blue-500">Central Pickup Location</div>
-                        <div className="text-xs text-text-soft mt-0.5">All orders are picked up from the FarmLink Depot at 10301 N Rodney Parham Rd, STE C1, Little Rock, AR 72227</div>
+                        <div className="text-xs font-bold text-blue-500">Delivery or pickup on set days</div>
+                        <div className="text-xs text-text-soft mt-0.5">Little Farm Stop delivers your orders for a delivery fee, or you can pick them up at {DEPOT_ADDRESS}. Choose which in Settings after you sign up.</div>
                       </div>
                     </div>
                   </div>

@@ -128,7 +128,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
   {
     name: 'order_create',
     description:
-      'Create a new order from a market to a farm. All orders flow through the FarmLink Depot — farmers drop off, markets pick up. Provide the market, farm, and list of items with quantities.',
+      'Create a new order from a market to a farm. All orders flow through Little Farm Stop: farms drop off (or ask for a pickup), and buyers pick up there or get it delivered on a set delivery day. Provide the market, farm, and list of items with quantities.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -152,6 +152,10 @@ export const toolDefinitions: Anthropic.Tool[] = [
           enum: ['pickup', 'delivery'],
           description: "Pickup at the depot, or SJCA delivery to the buyer's address. Defaults to the buyer's delivery preference, else pickup.",
         },
+        delivery_date: {
+          type: 'string',
+          description: "The buyer's day (YYYY-MM-DD) for delivery or pickup at Little Farm Stop. Must be one of SJCA's set delivery days; leave out for the soonest one. If it doesn't work, the error lists next_days to offer.",
+        },
       },
       required: ['farm_id', 'market_id', 'items'],
     },
@@ -159,7 +163,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
   {
     name: 'order_update',
     description:
-      'Update an order status or details. in_transit means the farmer dropped the order off and it was checked in at the depot: that is when short items are fixed and the buyer is invoiced.',
+      'Update an order status or details. in_transit means the order reached Little Farm Stop (dropped off by the farm, or collected by SJCA when the farm asked for a pickup) and was checked in: that is when short items are fixed and the buyer is invoiced.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -170,6 +174,10 @@ export const toolDefinitions: Anthropic.Tool[] = [
           description: 'New order status',
         },
         notes: { type: 'string', description: 'Updated notes' },
+        farm_pickup: {
+          type: 'boolean',
+          description: 'Farm only, before check-in: true = ask SJCA to collect this order from the farm (a farm-paid pickup fee may apply), false = the farm drops it off at Little Farm Stop.',
+        },
         received_items: {
           type: 'array',
           items: {
@@ -274,7 +282,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
   {
     name: 'delivery_schedule_set',
     description:
-      'Set up or update a farm\'s drop-off schedule at the FarmLink Depot. Define which days and time windows the farm drops off orders.',
+      'Set up or update a farm\'s own drop-off schedule at Little Farm Stop. Only used when SJCA has not set standard drop-off and delivery days.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -304,7 +312,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
   {
     name: 'delivery_query',
     description:
-      'Query upcoming drop-offs and pickups at the FarmLink Depot. Shows pending, confirmed, and in-transit orders with delivery details. For farmers: shows when to drop off at the depot. For markets: shows when orders are ready for pickup.',
+      'Query upcoming drop-offs and pickups at Little Farm Stop. Shows pending, confirmed, and in-transit orders with delivery details. For farmers: shows when to drop off at Little Farm Stop. For markets: shows when orders are ready for pickup.',
     input_schema: {
       type: 'object' as const,
       properties: {

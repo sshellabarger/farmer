@@ -116,16 +116,6 @@ export const api = {
     request<any>(`/inventory/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteInventory: (id: string) =>
     request<any>(`/inventory/${id}`, { method: 'DELETE' }),
-  // Push this farm's available produce to Local Food Marketplace (ALFN).
-  syncToLfm: () =>
-    request<{
-      configured: boolean;
-      pushed: boolean;
-      item_count: number;
-      message: string;
-    }>('/inventory/sync-lfm', { method: 'POST', body: JSON.stringify({}) }),
-
-  // Products
   getProducts: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/products${qs}`);
@@ -141,6 +131,13 @@ export const api = {
   getOrder: (id: string) => request<any>(`/orders/${id}`),
   createOrder: (data: any) =>
     request<any>('/orders', { method: 'POST', body: JSON.stringify(data) }),
+  setOrderPickup: (id: string, pickup: boolean) =>
+    request<any>(`/orders/${id}/pickup`, { method: 'PATCH', body: JSON.stringify({ pickup }) }),
+  getDeliveryTrips: () => request<any>('/deliveries/trips'),
+  getDeliveryDays: () => request<any>('/deliveries/days'),
+  getSchedule: () => request<any>('/admin/wholesale/schedule'),
+  saveSchedule: (data: any) =>
+    request<any>('/admin/wholesale/schedule', { method: 'PUT', body: JSON.stringify(data) }),
   updateOrderStatus: (id: string, status: string) =>
     request<any>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
@@ -157,24 +154,6 @@ export const api = {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/analytics/market-breakdown${qs}`);
   },
-
-  // Deliveries
-  getDeliveries: (params?: Record<string, string>) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-    return request<any>(`/deliveries${qs}`);
-  },
-
-  // Recurring orders
-  getRecurringOrders: (params?: Record<string, string>) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-    return request<any>(`/recurring-orders${qs}`);
-  },
-  createRecurringOrder: (data: any) =>
-    request<any>('/recurring-orders', { method: 'POST', body: JSON.stringify(data) }),
-  updateRecurringOrder: (id: string, data: any) =>
-    request<any>(`/recurring-orders/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  deleteRecurringOrder: (id: string) =>
-    request<any>(`/recurring-orders/${id}`, { method: 'DELETE' }),
 
   // Reminders
   getReminders: () => request<any>('/reminders'),

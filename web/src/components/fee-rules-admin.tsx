@@ -19,8 +19,8 @@ interface FeeRule {
   percent: number | null;
   flat_cents: number | null;
   payer: 'buyer' | 'farmer';
-  applies_to: 'all' | 'delivery';
-  per: 'order' | 'buyer_delivery_day';
+  applies_to: 'all' | 'delivery' | 'farm_pickup';
+  per: 'order' | 'buyer_delivery_day' | 'farm_pickup_day';
   farm_id?: string | null;
   buyer_id?: string | null;
   effective_from: string;
@@ -90,10 +90,14 @@ export function FeeRulesAdmin() {
 
   const nameOf = (list: Party[], id?: string | null) => (id ? list.find(p => p.id === id)?.name || 'Unknown' : null);
 
-  const startNew = (delivery: boolean) => {
+  const startNew = (kind: 'all' | 'delivery' | 'farm_pickup') => {
     setIsNew(true);
     setProblems([]);
-    setEditing({ ...blank(), ...(delivery ? { name: 'Delivery fee', code: 'delivery', applies_to: 'delivery' as const, per: 'buyer_delivery_day' as const } : {}) });
+    const preset: Partial<FeeRule> =
+      kind === 'delivery' ? { name: 'Delivery fee', code: 'delivery', applies_to: 'delivery', per: 'buyer_delivery_day' }
+      : kind === 'farm_pickup' ? { name: 'Farm pickup fee', code: 'farm-pickup', payer: 'farmer', applies_to: 'farm_pickup', per: 'farm_pickup_day' }
+      : {};
+    setEditing({ ...blank(), ...preset });
   };
 
   const startEdit = (r: FeeRule) => {
@@ -130,6 +134,9 @@ export function FeeRulesAdmin() {
 
   const general = rules.filter(r => r.applies_to === 'all');
   const delivery = rules.filter(r => r.applies_to === 'delivery');
+  const farmPickup = rules.filter(r => r.applies_to === 'farm_pickup');
+  const chargedText = (per: FeeRule['per']) =>
+    per === 'buyer_delivery_day' ? 'Once per buyer per delivery day' : per === 'farm_pickup_day' ? 'Once per farm per pickup day' : 'Every order';
 
   const table = (list: FeeRule[]) => (
     <div className="bg-white rounded-xl border border-border-light overflow-x-auto" style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
@@ -150,7 +157,7 @@ export function FeeRulesAdmin() {
                 <td className="px-3 py-2 font-medium text-text">{r.name}</td>
                 <td className="px-3 py-2 font-mono">{describe(r)}</td>
                 <td className="px-3 py-2 capitalize">{r.payer === 'farmer' ? 'Farm (off payout)' : 'Buyer (on invoice)'}</td>
-                <td className="px-3 py-2">{r.per === 'buyer_delivery_day' ? 'Once per buyer per delivery day' : 'Every order'}</td>
+                <td className="px-3 py-2">{chargedText(r.per)}</td>
                 <td className="px-3 py-2">{nameOf(farms, r.farm_id) || nameOf(buyers, r.buyer_id) || 'Everyone'}</td>
                 <td className="px-3 py-2 font-mono text-[12px]">{r.effective_from}{r.effective_to ? ` to ${r.effective_to}` : ' on'}</td>
                 <td className="px-3 py-2">{r.active ? 'On' : 'Off'}</td>
@@ -172,7 +179,7 @@ export function FeeRulesAdmin() {
       <div>
         <div className="flex items-center justify-between mb-2">
           <h2 className="font-display font-bold text-lg" style={{ color: '#1B3F24' }}>Wholesale fees</h2>
-          <button onClick={() => startNew(false)} className="px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border-none text-white" style={{ background: '#2A5E33' }}>Add fee</button>
+          <button onClick={() => startNew('all')} className="px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border-none text-white" style={{ background: '#2A5E33' }}>Add fee</button>
         </div>
         <p className="text-sm mb-3" style={{ color: '#8a7e72' }}>A percent of the farm's subtotal, a flat amount, or both. Applies to every order.</p>
         {table(general)}
@@ -181,10 +188,19 @@ export function FeeRulesAdmin() {
       <div>
         <div className="flex items-center justify-between mb-2">
           <h2 className="font-display font-bold text-lg" style={{ color: '#1B3F24' }}>Delivery fees</h2>
-          <button onClick={() => startNew(true)} className="px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border-none text-white" style={{ background: '#2A5E33' }}>Add delivery fee</button>
+          <button onClick={() => startNew('delivery')} className="px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border-none text-white" style={{ background: '#2A5E33' }}>Add delivery fee</button>
         </div>
-        <p className="text-sm mb-3" style={{ color: '#8a7e72' }}>Charged only on delivery orders, not pickups.</p>
+        <p className="text-sm mb-3" style={{ color: '#8a7e72' }}>Charged to buyers on orders Little Farm Stop delivers, not on orders they collect at the store.</p>
         {table(delivery)}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="font-display font-bold text-lg" style={{ color: '#1B3F24' }}>Farm pickup fees</h2>
+          <button onClick={() => startNew('farm_pickup')} className="px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer border-none text-white" style={{ background: '#2A5E33' }}>Add pickup fee</button>
+        </div>
+        <p className="text-sm mb-3" style={{ color: '#8a7e72' }}>Charged to a farm when it asks Little Farm Stop to collect an order instead of dropping it off. Taken off the farm's payout.</p>
+        {table(farmPickup)}
       </div>
 
       {editing && (
@@ -214,23 +230,34 @@ export function FeeRulesAdmin() {
               </div>
               <div>
                 <label className={label}>Paid by</label>
-                <select className={input} value={editing.payer} onChange={e => set('payer', e.target.value as FeeRule['payer'])}>
+                <select className={input} value={editing.payer} disabled={editing.applies_to === 'farm_pickup'} onChange={e => set('payer', e.target.value as FeeRule['payer'])}>
                   <option value="buyer">Buyer (on invoice)</option>
                   <option value="farmer">Farm (off payout)</option>
                 </select>
               </div>
               <div>
                 <label className={label}>Applies to</label>
-                <select className={input} value={editing.applies_to} onChange={e => set('applies_to', e.target.value as FeeRule['applies_to'])}>
+                <select className={input} value={editing.applies_to} onChange={e => {
+                  const v = e.target.value as FeeRule['applies_to'];
+                  setEditing(x => x ? {
+                    ...x,
+                    applies_to: v,
+                    ...(v === 'farm_pickup' ? { payer: 'farmer' as const, per: x.per === 'buyer_delivery_day' ? 'farm_pickup_day' as const : x.per } : {}),
+                    ...(v !== 'farm_pickup' && x.per === 'farm_pickup_day' ? { per: 'order' as const } : {}),
+                    ...(v !== 'delivery' && x.per === 'buyer_delivery_day' ? { per: 'order' as const } : {}),
+                  } : x);
+                }}>
                   <option value="all">All orders</option>
                   <option value="delivery">Delivery orders only</option>
+                  <option value="farm_pickup">Farm pickups only</option>
                 </select>
               </div>
               <div className="col-span-2">
                 <label className={label}>Charged</label>
                 <select className={input} value={editing.per} onChange={e => set('per', e.target.value as FeeRule['per'])}>
                   <option value="order">On every order</option>
-                  <option value="buyer_delivery_day">Once per buyer per delivery day</option>
+                  {editing.applies_to === 'delivery' && <option value="buyer_delivery_day">Once per buyer per delivery day</option>}
+                  {editing.applies_to === 'farm_pickup' && <option value="farm_pickup_day">Once per farm per pickup day</option>}
                 </select>
               </div>
               <div>

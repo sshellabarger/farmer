@@ -119,7 +119,7 @@ export default function LoginPage() {
                   <div className="w-10 h-10 rounded-lg bg-green-50 flex items-center justify-center text-xl">🌾</div>
                   <div>
                     <div className="font-bold text-sm text-text">Farmer Dashboard</div>
-                    <div className="text-xs text-text-muted mt-0.5">Manage inventory, orders &amp; drop-offs at the depot</div>
+                    <div className="text-xs text-text-muted mt-0.5">Manage inventory, orders &amp; drop-offs at Little Farm Stop</div>
                   </div>
                 </div>
               </button>
@@ -131,7 +131,7 @@ export default function LoginPage() {
                   <div className="w-10 h-10 rounded-lg bg-accent-50 flex items-center justify-center text-xl">🏪</div>
                   <div>
                     <div className="font-bold text-sm text-text">Market Dashboard</div>
-                    <div className="text-xs text-text-muted mt-0.5">Browse farms, order &amp; pick up at the depot</div>
+                    <div className="text-xs text-text-muted mt-0.5">Browse farms and order for delivery or pickup</div>
                   </div>
                 </div>
               </button>
