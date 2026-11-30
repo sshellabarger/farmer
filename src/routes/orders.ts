@@ -5,6 +5,8 @@ import { DEPOT } from '../config/depot.js';
 import { authenticate, requireOrderParty, requireOrderCreateParty } from '../middleware/rbac.js';
 import { byDateDesc } from '../utils/sort.js';
 import { v4 as uuid } from 'uuid';
+import { squareEnabled } from '../services/square.js';
+import { sendWebError, webOrderDetail, webOrders, webOrderStatus } from '../services/square-web.js';
 
 export async function orderRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -32,6 +34,20 @@ export async function orderRoutes(app: FastifyInstance) {
       scopedFarmId = farm_id;
     } else if (market_id) {
       scopedMarketId = market_id;
+    }
+
+    if (squareEnabled(app.env)) {
+      // Someone who is neither a farm nor a buyer (and not an admin) sees no orders.
+      if (user.role !== 'admin' && !scopedFarmId && !scopedMarketId && !user.farmId && !user.marketId) return { orders: [] };
+      if (user.role !== 'admin' && !scopedFarmId && !scopedMarketId) {
+        // Someone who is both a farm and a buyer, with no filter: show the farm's orders.
+        scopedFarmId = user.farmId ?? undefined;
+        scopedMarketId = scopedFarmId ? undefined : user.marketId ?? undefined;
+      }
+      // A non-admin may only filter to their own farm or buyer.
+      if (user.role !== 'admin' && scopedFarmId && scopedFarmId !== user.farmId) return { orders: [] };
+      if (user.role !== 'admin' && scopedMarketId && scopedMarketId !== user.marketId) return { orders: [] };
+      return webOrders(app.db, app.env, { farm_id: scopedFarmId, market_id: scopedMarketId, status });
     }
 
     if (scopedFarmId) query = query.where('farm_id', '==', scopedFarmId);
@@ -187,6 +203,13 @@ export async function orderRoutes(app: FastifyInstance) {
     preHandler: [auth, orderParty],
   }, async (request, reply) => {
     const doc = await app.db.collection('orders').doc(request.params.id).get();
+    if (!doc.exists && squareEnabled(app.env)) {
+      try {
+        return await webOrderDetail(app.db, app.env, request.authUser!, request.params.id);
+      } catch (err) {
+        return sendWebError(reply, err);
+      }
+    }
     if (!doc.exists) return reply.notFound('Order not found');
     const order = doc.data()!;
 
@@ -249,6 +272,13 @@ export async function orderRoutes(app: FastifyInstance) {
 
     const ref = app.db.collection('orders').doc(request.params.id);
     const doc = await ref.get();
+    if (!doc.exists && squareEnabled(app.env)) {
+      try {
+        return await webOrderStatus(app.db, app.env, request.authUser!, request.params.id, newStatus);
+      } catch (err) {
+        return sendWebError(reply, err);
+      }
+    }
     if (!doc.exists) return reply.notFound('Order not found');
     const order = doc.data()!;
 

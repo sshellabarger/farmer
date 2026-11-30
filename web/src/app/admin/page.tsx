@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { Header } from '@/components/header';
 import { useRouter } from 'next/navigation';
+import { FeeRulesAdmin } from '@/components/fee-rules-admin';
 
 /* ─── Types ─── */
 interface UserRow {
@@ -32,7 +33,7 @@ interface Broadcast {
   created_at: string;
 }
 
-type Tab = 'utilization' | 'broadcast' | 'history';
+type Tab = 'utilization' | 'fees' | 'broadcast' | 'history';
 
 /* ─── Helpers ─── */
 function timeAgo(dateStr: string | null): string {
@@ -209,14 +210,15 @@ export default function AdminPage() {
             Admin Dashboard
           </h1>
           <p className="text-sm mt-1" style={{ color: '#8a7e72' }}>
-            Platform utilization and broadcast messaging
+            Platform utilization, fees and broadcast messaging
           </p>
         </div>
 
         {/* Tab bar */}
-        <div className="flex gap-2 mb-6">
+        <div className="flex flex-wrap gap-2 mb-6">
           {([
             { id: 'utilization' as Tab, label: 'Utilization' },
+            { id: 'fees' as Tab, label: 'Fees & Delivery' },
             { id: 'broadcast' as Tab, label: 'Broadcast Message' },
             { id: 'history' as Tab, label: 'Broadcast History' },
           ]).map(t => (
@@ -233,6 +235,8 @@ export default function AdminPage() {
             </button>
           ))}
         </div>
+
+        {tab === 'fees' && <FeeRulesAdmin />}
 
         {/* ══════ UTILIZATION TAB ══════ */}
         {tab === 'utilization' && (

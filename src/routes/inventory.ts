@@ -5,6 +5,8 @@ import { byDateDesc } from '../utils/sort.js';
 import { classifyFreshness, validateHarvestDate } from '../utils/freshness.js';
 import { syncFarmToLfm } from '../services/lfm-sync.js';
 import { v4 as uuid } from 'uuid';
+import { squareEnabled } from '../services/square.js';
+import { allStock, removeListing, sendWebError, updateListing } from '../services/square-web.js';
 
 export async function inventoryRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -14,6 +16,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
   // GET /api/inventory?farm_id=&category=&status= (public read)
   app.get<{ Querystring: Record<string, string> }>('/', async (request) => {
     const { farm_id, category, status } = request.query;
+    if (squareEnabled(app.env)) return allStock(app.db, app.env, { farm_id, status });
 
     let query: FirebaseFirestore.Query = app.db.collection('inventory');
     if (farm_id) query = query.where('farm_id', '==', farm_id);
@@ -120,6 +123,13 @@ export async function inventoryRoutes(app: FastifyInstance) {
 
     const ref = app.db.collection('inventory').doc(request.params.id);
     const doc = await ref.get();
+    if (!doc.exists && squareEnabled(app.env)) {
+      try {
+        return await updateListing(app.db, app.env, request.authUser!, request.params.id, request.body as Record<string, unknown>);
+      } catch (err) {
+        return sendWebError(reply, err);
+      }
+    }
     if (!doc.exists) return reply.notFound('Inventory not found');
     const current = doc.data()!;
 
@@ -167,7 +177,16 @@ export async function inventoryRoutes(app: FastifyInstance) {
   app.delete<{ Params: { id: string } }>('/:id', {
     preHandler: [auth, farmerOrAdmin, invFarmOwner],
   }, async (request, reply) => {
-    await app.db.collection('inventory').doc(request.params.id).delete();
+    const ref = app.db.collection('inventory').doc(request.params.id);
+    if (squareEnabled(app.env) && !(await ref.get()).exists) {
+      try {
+        await removeListing(app.db, app.env, request.authUser!, request.params.id);
+      } catch (err) {
+        return sendWebError(reply, err);
+      }
+      return reply.status(204).send();
+    }
+    await ref.delete();
     reply.status(204).send();
   });
 }

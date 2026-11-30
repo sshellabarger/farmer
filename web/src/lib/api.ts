@@ -255,6 +255,11 @@ export const api = {
     request<any>('/admin/broadcast', { method: 'POST', body: JSON.stringify(data) }),
   getBroadcasts: () => request<any>('/admin/broadcasts'),
 
+  // Admin: wholesale fees and delivery fees
+  getFeeRules: () => request<any>('/admin/wholesale/fee-rules'),
+  saveFeeRule: (id: string, data: any) =>
+    request<any>(`/admin/wholesale/fee-rules/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+
   // Uploads
   uploadImage: async (file: File): Promise<{ url: string; filename: string }> => {
     const formData = new FormData();

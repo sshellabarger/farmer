@@ -40,7 +40,7 @@ const scheduledAt = (order: SquareOrder) => {
   return f?.delivery_details?.deliver_at ?? f?.pickup_details?.pickup_at ?? null;
 };
 
-function summary(order: SquareOrder) {
+export function summary(order: SquareOrder) {
   return {
     id: order.id,
     order_number: order.reference_id ?? order.id,
@@ -427,7 +427,7 @@ export async function squareOrderQuery(input: Record<string, unknown>, ctx: Tool
     .filter((o) => !farmId || o.metadata!.farm_id === farmId)
     .filter((o) => !input.status || orderStatus(o) === input.status)
     .filter((o) => !input.date || (o.created_at ?? '').startsWith(String(input.date)))
-    .slice(0, 20);
+    .slice(0, Math.min(Number(input.limit) || 20, 50));
 
   const results = [];
   for (const found of orders) {

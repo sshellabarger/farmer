@@ -333,6 +333,43 @@ export async function receiveStock(env: SquareEnv, variationId: string, quantity
   return count ? Number(count.quantity) : null;
 }
 
+/**
+ * Set the depot's IN_STOCK count for a variation (a physical count), used when
+ * a farm corrects its stock on the website. Returns the new count.
+ */
+export async function setStockCount(env: SquareEnv, variationId: string, quantity: number, key: string, now: Date = new Date()): Promise<number> {
+  if (!env.SQUARE_LOCATION_ID) throw new Error('SQUARE_LOCATION_ID (the depot) is not set');
+  await squareRequest(env, 'POST', '/v2/inventory/changes/batch-create', {
+    idempotency_key: idempotencyKey('count', key),
+    changes: [
+      {
+        type: 'PHYSICAL_COUNT',
+        physical_count: {
+          catalog_object_id: variationId,
+          location_id: env.SQUARE_LOCATION_ID,
+          state: 'IN_STOCK',
+          quantity: String(quantity),
+          occurred_at: now.toISOString(),
+        },
+      },
+    ],
+  }).catch((err) => {
+    if (!alreadyApplied(err)) throw err;
+  });
+  return quantity;
+}
+
+/** Archive a catalog item (hidden from listings; can be unarchived in the Square Dashboard). */
+export async function archiveItem(env: SquareEnv, itemId: string, key: string): Promise<void> {
+  const current = await squareRequest<{ object: SquareItem }>(env, 'GET', `/v2/catalog/object/${itemId}`);
+  await squareRequest(env, 'POST', '/v2/catalog/object', {
+    idempotency_key: idempotencyKey('archive', key),
+    object: { ...current.object, item_data: { ...current.object.item_data, is_archived: true } },
+  }).catch((err) => {
+    if (!alreadyApplied(err)) throw err;
+  });
+}
+
 interface SquareCount { catalog_object_id: string; location_id: string; state: string; quantity: string }
 
 /** IN_STOCK count per variation at the depot only (never summed across locations). */

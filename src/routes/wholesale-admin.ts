@@ -54,7 +54,7 @@ export async function wholesaleAdminRoutes(app: FastifyInstance) {
     const body = feeRuleSchema.parse(request.body);
     const rule: FeeRule = { id, ...body };
     const problems = validateRule(rule);
-    if (problems.length) return reply.status(400).send({ error: 'invalid_rule', problems });
+    if (problems.length) return reply.status(400).send({ error: `This fee can't be saved: ${problems.join('; ')}.`, problems });
     await app.db.collection('fee_rules').doc(id).set({ ...body, updated_by: request.authUser!.id, updated_at: new Date() });
     return { success: true, rule };
   });

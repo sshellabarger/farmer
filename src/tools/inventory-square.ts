@@ -13,9 +13,9 @@ import { ensureFarmVendor } from '../services/square-accounts.js';
  * can't: one `harvest_lots` row per listing (harvest date), keyed by Square ids.
  */
 
-interface LinkedFarm { id: string; name: string; vendorId: string }
+export interface LinkedFarm { id: string; name: string; vendorId: string }
 
-function linked(id: string, data: FirebaseFirestore.DocumentData): LinkedFarm | null {
+export function linked(id: string, data: FirebaseFirestore.DocumentData): LinkedFarm | null {
   return data.square_vendor_id ? { id, name: data.name, vendorId: data.square_vendor_id } : null;
 }
 
@@ -128,42 +128,93 @@ export async function squareInventoryQuery(input: Record<string, unknown>, ctx: 
       farms = all.docs.map((d) => linked(d.id, d.data())).filter((f): f is LinkedFarm => !!f);
     }
   }
-  if (farms.length === 0) return { count: 0, inventory: [] };
 
-  const search = input.search ? String(input.search) : undefined;
+  const rows = await squareStockRows(db, env, farms, { search: input.search ? String(input.search) : undefined });
+  const inventory = rows.map((r) => ({
+    id: r.id, product_name: r.product_name, farm_name: r.farm_name, remaining: r.remaining,
+    unit: r.unit, price: r.price, status: r.status, harvest_date: r.harvest_date,
+  }));
+  return { count: inventory.length, inventory };
+}
+
+export interface StockRow {
+  id: string; // Square variation id
+  item_id: string;
+  farm_id: string;
+  farm_name: string;
+  product_name: string;
+  quantity: number; // IN_STOCK at the depot
+  remaining: number; // IN_STOCK minus what open orders have promised
+  unit: string;
+  price: number | null;
+  status: 'available' | 'sold';
+  harvest_date: string | null;
+  listed_at: string | null;
+  image_url: string | null;
+}
+
+/**
+ * One row per Square listing of the given farms. Square holds the item, price
+ * and count; harvest dates and photos come from the app DB. Sold-out rows are
+ * left out unless `includeEmpty` (a farm's own list shows them).
+ */
+export async function squareStockRows(
+  db: FirebaseFirestore.Firestore,
+  env: ToolContext['env'],
+  farms: LinkedFarm[],
+  opts: { search?: string; includeEmpty?: boolean } = {},
+): Promise<StockRow[]> {
+  if (farms.length === 0) return [];
+  const { search, includeEmpty } = opts;
   const perFarm = await Promise.all(farms.map(async (farm) => ({ farm, items: await listFarmItems(env, farm, search) })));
   const variationIds = perFarm.flatMap((p) => p.items.map((i) => i.variation_id));
-  if (variationIds.length === 0) return { count: 0, inventory: [] };
+  if (variationIds.length === 0) return [];
 
   // Square does not reserve stock for open orders, so subtract what they have promised.
   const [counts, units, committed] = await Promise.all([getStockCounts(env, variationIds), listUnits(env), committedQuantities(env)]);
   const unitById = new Map(units.map((u) => [u.id, unitLabel(u)]));
 
-  const inventory = [];
+  const rows: StockRow[] = [];
   for (const { farm, items } of perFarm) {
     // Latest harvest date per variation, from the app DB (Square has no lots).
     const lots = await db.collection('harvest_lots').where('farm_id', '==', farm.id).get();
-    const latest = new Map<string, Date>();
+    const latest = new Map<string, { harvest: Date; listed: Date | null }>();
     for (const d of lots.docs) {
       const h = toDate(d.data().harvest_date);
       const vid = d.data().square_variation_id as string;
-      if (h && (!latest.has(vid) || h > latest.get(vid)!)) latest.set(vid, h);
+      if (h && (!latest.has(vid) || h > latest.get(vid)!.harvest)) latest.set(vid, { harvest: h, listed: toDate(d.data().listed_at) });
     }
+    const photos = await listingPhotos(db, farm.id);
     for (const item of items) {
-      const remaining = (counts.get(item.variation_id) ?? 0) - (committed.get(item.variation_id) ?? 0);
-      if (remaining <= 0) continue;
+      const quantity = counts.get(item.variation_id) ?? 0;
+      const remaining = quantity - (committed.get(item.variation_id) ?? 0);
+      if (remaining <= 0 && !includeEmpty) continue;
       if (search && !item.product_name.toLowerCase().includes(search.toLowerCase())) continue;
-      inventory.push({
+      const lot = latest.get(item.variation_id);
+      rows.push({
         id: item.variation_id,
-        product_name: item.product_name,
+        item_id: item.item_id,
+        farm_id: farm.id,
         farm_name: farm.name,
-        remaining,
+        product_name: item.product_name,
+        quantity,
+        remaining: Math.max(remaining, 0),
         unit: item.measurement_unit_id ? unitById.get(item.measurement_unit_id) ?? '' : '',
         price: item.price,
-        status: 'available',
-        harvest_date: latest.get(item.variation_id)?.toISOString().slice(0, 10) ?? null,
+        status: remaining > 0 ? 'available' : 'sold',
+        harvest_date: lot?.harvest.toISOString().slice(0, 10) ?? null,
+        listed_at: lot?.listed?.toISOString() ?? null,
+        image_url: photos.get(item.variation_id) ?? null,
       });
     }
   }
-  return { count: inventory.length, inventory };
+  return rows;
+}
+
+/** Produce photos the farm set on the website, keyed by Square variation id. */
+async function listingPhotos(db: FirebaseFirestore.Firestore, farmId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const snap = await db.collection('listing_photos').where('farm_id', '==', farmId).get();
+  for (const d of snap.docs) if (d.data().image_url) out.set(d.id, d.data().image_url as string);
+  return out;
 }

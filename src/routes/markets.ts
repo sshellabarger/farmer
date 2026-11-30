@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticate, requireRole, requireMarketOwner } from '../middleware/rbac.js';
 import { byDateDesc, byNumberAsc } from '../utils/sort.js';
+import { squareEnabled } from '../services/square.js';
+import { availableCounts, marketAvailable, squareOrderRows, webOrders } from '../services/square-web.js';
 
 export async function marketRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
@@ -46,6 +48,7 @@ export async function marketRoutes(app: FastifyInstance) {
     preHandler: [auth, marketOrAdmin, marketOwner],
   }, async (request) => {
     const marketId = request.params.id;
+    if (squareEnabled(app.env)) return marketAvailable(app.db, app.env, marketId);
 
     // Get farms connected to this market (filter active in memory)
     const relsSnap = await app.db
@@ -209,8 +212,14 @@ export async function marketRoutes(app: FastifyInstance) {
       .get();
     const relDocs = byNumberAsc(relsSnap.docs.map((d) => ({ doc: d, priority: d.data().priority })), 'priority', 99).map((x) => x.doc);
 
-    // Fetch all orders for this market once, then group by farm in memory.
-    const allOrdersSnap = await app.db.collection('orders').where('market_id', '==', marketId).get();
+    // Fetch all orders for this market once (from Square when it is on), then group by farm in memory.
+    const square = squareEnabled(app.env);
+    const allOrders: Array<Record<string, any>> = square
+      ? await squareOrderRows(app.db, app.env, { marketId })
+      : (await app.db.collection('orders').where('market_id', '==', marketId).get()).docs.map((d) => ({ id: d.id, ...d.data() }));
+    const squareAvailable = square
+      ? await availableCounts(app.db, app.env, relDocs.map((d) => d.data().farm_id as string))
+      : null;
 
     const farms = await Promise.all(
       relDocs.map(async (relDoc) => {
@@ -218,22 +227,26 @@ export async function marketRoutes(app: FastifyInstance) {
         const farmDoc = await app.db.collection('farms').doc(rel.farm_id).get();
         const farm = farmDoc.data() || {};
 
-        const invSnap = await app.db
-          .collection('inventory')
-          .where('farm_id', '==', rel.farm_id)
-          .get();
-        const availableItems = invSnap.docs.filter((d) => ['available', 'partial'].includes(d.data().status) && d.data().remaining > 0).length;
+        let availableItems: number;
+        if (squareAvailable) {
+          availableItems = squareAvailable.get(rel.farm_id) ?? 0;
+        } else {
+          const invSnap = await app.db
+            .collection('inventory')
+            .where('farm_id', '==', rel.farm_id)
+            .get();
+          availableItems = invSnap.docs.filter((d) => ['available', 'partial'].includes(d.data().status) && d.data().remaining > 0).length;
+        }
 
         let pendingCount = 0, pendingTotal = 0;
         let historyCount = 0, historyTotal = 0;
         const recentOrders: any[] = [];
 
-        for (const oDoc of allOrdersSnap.docs) {
-          const o = oDoc.data();
+        for (const o of allOrders) {
           if (o.farm_id !== rel.farm_id) continue;
           if (o.status === 'pending') { pendingCount++; pendingTotal += Number(o.total || 0); }
           else if (['confirmed', 'delivered', 'in_transit'].includes(o.status)) { historyCount++; historyTotal += Number(o.total || 0); }
-          recentOrders.push({ id: oDoc.id, ...o });
+          recentOrders.push(o);
         }
 
         recentOrders.sort((a, b) => {
@@ -275,6 +288,7 @@ export async function marketRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/:id/orders', {
     preHandler: [auth, marketOrAdmin, marketOwner],
   }, async (request) => {
+    if (squareEnabled(app.env)) return webOrders(app.db, app.env, { market_id: request.params.id });
     const snapshot = await app.db
       .collection('orders')
       .where('market_id', '==', request.params.id)

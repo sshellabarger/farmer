@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { verifyJwt } from '../utils/jwt.js';
 import type { UserRole } from '../types/schema.js';
+import { squareEnabled } from '../services/square.js';
 
 export interface AuthUser {
   id: string;
@@ -101,6 +102,8 @@ export function requireInventoryFarmOwner(app: FastifyInstance) {
       const invId = (request.params as any).id;
       if (invId) {
         const invDoc = await app.db.collection('inventory').doc(invId).get();
+        // A Square listing has no app-DB record; its route checks the owner in Square.
+        if (!invDoc.exists && squareEnabled(app.env)) return;
         if (!invDoc.exists) return reply.notFound('Inventory not found');
         farmId = invDoc.data()!.farm_id;
       }
@@ -126,6 +129,8 @@ export function requireOrderParty(app: FastifyInstance) {
     if (!orderId) return;
 
     const orderDoc = await app.db.collection('orders').doc(orderId).get();
+    // A Square order has no app-DB record; its route checks the parties in Square.
+    if (!orderDoc.exists && squareEnabled(app.env)) return;
     if (!orderDoc.exists) return reply.notFound('Order not found');
     const order = orderDoc.data()!;
 
