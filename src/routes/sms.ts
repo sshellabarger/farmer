@@ -310,8 +310,11 @@ export async function smsRoutes(app: FastifyInstance) {
 
     const params = { ...(request.query as Record<string, string>), ...(request.body as Record<string, string> ?? {}) };
     const from = params.from;
-    const message = params.message;
     const id = params.id || `voipms-${Date.now()}`;
+    // A picture texted with no words arrives with an empty message. Pictures
+    // sent by text are not saved, so pass it on and let the reply send the
+    // farmer the web upload link instead of going silent.
+    const message = params.message?.trim() || '[Sent a picture or attachment by text with no words]';
 
     if (!from || !message) return reply.type('text/plain').send('ok');
 

@@ -204,6 +204,15 @@ describe('GET /voipms/inbound', () => {
     expect(processInboundMessage).not.toHaveBeenCalled();
   });
 
+  it('answers a picture texted with no words instead of dropping it', async () => {
+    const app = await buildApp({ VOIPMS_WEBHOOK_SECRET: 'hunter2' });
+    const res = await app.inject({ method: 'GET', url: '/voipms/inbound?from=5015550100&message=&id=mms-1&secret=hunter2' });
+
+    expect(res.statusCode).toBe(200);
+    expect(processInboundMessage).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(processInboundMessage).mock.calls[0][0].message).toMatch(/picture/);
+  });
+
   it('still accepts traffic when no secret is configured (pre-portal-change back-compat)', async () => {
     const app = await buildApp({});
     const res = await app.inject({ method: 'GET', url: `/voipms/inbound?${QUERY}` });

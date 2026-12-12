@@ -104,18 +104,13 @@ export const toolDefinitions: Anthropic.Tool[] = [
   {
     name: 'produce_photo',
     description:
-      "Attach a photo to a produce/inventory item. After inventory_add, offer the farmer three choices and call this with the chosen mode: 'existing' (reuse the saved photo for that product — only offer if product_image_on_file was true), 'generate' (create one automatically with AI), or 'upload' (returns a web link to text the farmer so they can upload their own). Use the inventory_id returned by inventory_add.",
+      'Get a web link the farmer opens to upload a photo for one produce/inventory item. Text them the link it returns. Use the inventory_id returned by inventory_add, or the id of the item they name.',
     input_schema: {
       type: 'object' as const,
       properties: {
-        inventory_id: { type: 'string', description: 'The inventory_id returned by inventory_add' },
-        mode: {
-          type: 'string',
-          enum: ['existing', 'generate', 'upload'],
-          description: "Photo source: 'existing' reuses the saved product photo, 'generate' makes one with AI, 'upload' returns a web link for the farmer to upload one",
-        },
+        inventory_id: { type: 'string', description: 'The inventory_id returned by inventory_add, or of the item the farmer names' },
       },
-      required: ['inventory_id', 'mode'],
+      required: ['inventory_id'],
     },
   },
   {

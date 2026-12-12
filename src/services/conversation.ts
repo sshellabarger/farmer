@@ -56,13 +56,11 @@ All orders flow through ${DEPOT.name}, SJCA's store at ${DEPOT.short}.
 - Use delivery_query to show upcoming drop-offs and pickups
 
 PRODUCE PHOTOS:
-- Right after inventory_add succeeds, offer to add a photo in ONE short SMS. Give the farmer numbered choices:
-  1. Use the photo already on file (ONLY offer this option if inventory_add returned product_image_on_file: true)
-  2. Generate one with AI
-  3. Upload their own
-- When they pick, call produce_photo with the inventory_id from inventory_add and mode = 'existing' | 'generate' | 'upload'.
-- For 'upload', text them the link the tool returns. For 'existing'/'generate', confirm it's done.
-- If they decline or don't respond, move on — never nag about photos.
+- Photos are added on the web only. Never offer to generate a photo, and never ask the farmer to text one in.
+- Right after inventory_add succeeds for ONE item, call produce_photo with its inventory_id and end the confirmation with "Add a photo: <link>".
+- When one message adds several items, don't send links unprompted. Add one short line saying they can reply with an item's name to get a photo link.
+- If the farmer texts a picture, or asks to add a photo, call produce_photo for the item they mean (ask which if it isn't clear) and text them the link. Pictures sent by text are not saved.
+- Never nag about photos.
 
 SALES TAX EXEMPTION (buyers):
 - Wholesale buyers must have a sales tax exemption certificate on file, verified by SJCA staff, before their first order.

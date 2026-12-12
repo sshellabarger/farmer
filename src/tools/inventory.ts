@@ -109,8 +109,9 @@ export async function producePhoto(input: Record<string, unknown>, ctx: ToolCont
   }
   const { db, env } = ctx;
   const inventoryId = input.inventory_id as string;
-  const mode = input.mode as 'existing' | 'generate' | 'upload';
-  if (!inventoryId || !mode) return { error: 'inventory_id and mode are required' };
+  // Photos are added through the web upload page only.
+  const mode = 'upload' as const;
+  if (!inventoryId) return { error: 'inventory_id is required' };
 
   const { setProducePhoto } = await import('../services/produce-photo.js');
   try {

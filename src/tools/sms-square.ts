@@ -5,8 +5,6 @@ import { linked, squareStockRows, type LinkedFarm } from './inventory-square.js'
 import { squareOrderQuery } from './orders-square.js';
 import { marketAvailable, updateListing, WebError } from '../services/square-web.js';
 import { squareRequest, type SquareVariation } from '../services/square.js';
-import { uploadImageBuffer } from '../services/storage.js';
-import { generateProduceImage } from '../services/imagen.js';
 import { listDays, loadSchedule } from '../services/schedule.js';
 import { centralDay } from '../utils/central-time.js';
 import { DEPOT } from '../config/depot.js';
@@ -100,29 +98,11 @@ export async function squareInventoryClearAll(_input: Record<string, unknown>, c
 export async function squareProducePhoto(input: Record<string, unknown>, ctx: ToolContext) {
   const user = await smsUser(ctx);
   if (!user) return { error: 'not_registered', message: 'Sign up first to add photos.' };
-  const mode = input.mode as 'existing' | 'generate' | 'upload';
-  if (!input.inventory_id || !mode) return { error: 'inventory_id and mode are required' };
+  if (!input.inventory_id) return { error: 'inventory_id is required' };
   const ref = await listingRef(ctx, String(input.inventory_id));
   const productName = ref.productName ?? (await variationName(ctx, ref.variationId)) ?? 'produce';
 
-  if (mode === 'existing') {
-    const photo = (await ctx.db.collection('listing_photos').doc(ref.variationId).get()).data()?.image_url;
-    if (!photo) return { success: false, error: 'no_existing', message: `No photo on file yet for ${productName}.` };
-    return { success: true, url: photo, message: `Kept your saved photo for ${productName}. ✅` };
-  }
-
-  if (mode === 'generate') {
-    const { buffer, mime } = await generateProduceImage(ctx.env, productName);
-    const { url } = await uploadImageBuffer(ctx.env, buffer, mime);
-    try {
-      await updateListing(ctx.db, ctx.env, user, ref.variationId, { image_url: url });
-    } catch (err) {
-      return failed(err);
-    }
-    return { success: true, url, message: `Generated a photo for ${productName}. ✅` };
-  }
-
-  // Upload: a 24-hour link that attaches the photo to this listing.
+  // Photos come in through the web: a 24-hour link that attaches the photo to this listing.
   const farmId = ref.farmId ?? user.farmId;
   if (!farmId || (user.role !== 'admin' && farmId !== user.farmId)) {
     return { error: 'not_your_listing', message: 'You can only add photos to your own listings.' };
