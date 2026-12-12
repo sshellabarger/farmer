@@ -174,7 +174,8 @@ export async function processInboundMessage(input: ProcessMessageInput): Promise
   if (user) {
     contextParts.push(`USER: ${user.name} (${user.role}), phone: ${user.phone}`);
 
-    if (user.role === 'farmer' || user.role === 'both') {
+    // Look up the farm and the buyer whatever the role: an admin or a farmer can own a buyer account too.
+    {
       const farmSnap = await db.collection('farms').where('user_id', '==', user.id).limit(1).get();
       if (!farmSnap.empty) {
         const farm = { id: farmSnap.docs[0].id, ...farmSnap.docs[0].data() as any };
@@ -217,7 +218,7 @@ export async function processInboundMessage(input: ProcessMessageInput): Promise
       }
     }
 
-    if (user.role === 'market' || user.role === 'both') {
+    {
       const marketSnap = await db.collection('markets').where('user_id', '==', user.id).limit(1).get();
       if (!marketSnap.empty) {
         const market = { id: marketSnap.docs[0].id, ...marketSnap.docs[0].data() as any };

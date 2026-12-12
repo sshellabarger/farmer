@@ -160,7 +160,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
       type: 'object' as const,
       properties: {
         farm_id: { type: 'string', description: 'Farm UUID' },
-        market_id: { type: 'string', description: 'Market UUID' },
+        market_id: { type: 'string', description: "The buyer's market id (MARKET in context). Leave out to order for this phone's own buyer account." },
         items: {
           type: 'array',
           items: {
@@ -184,7 +184,7 @@ export const toolDefinitions: Anthropic.Tool[] = [
           description: "The buyer's day (YYYY-MM-DD) for delivery or pickup at Little Farm Stop. Must be one of SJCA's set delivery days; leave out for the soonest one. If it doesn't work, the error lists next_days to offer.",
         },
       },
-      required: ['farm_id', 'market_id', 'items'],
+      required: ['farm_id', 'items'],
     },
   },
   {

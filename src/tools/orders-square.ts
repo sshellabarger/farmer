@@ -84,14 +84,22 @@ async function parties(ctx: ToolContext) {
 export async function squareOrderCreate(input: Record<string, unknown>, ctx: ToolContext) {
   const { db, env, userId } = ctx;
   if (!userId) throw new Error('User not registered');
+  const me = await parties(ctx);
   const farmId = String(input.farm_id ?? '');
-  const buyerId = String(input.market_id ?? '');
+  // A buyer ordering for themself may leave the buyer out; it is the buyer on this account.
+  const buyerId = String(input.market_id || me.buyerId || '');
   const items = (input.items as Array<{ inventory_id: string; quantity: number }> | undefined) ?? [];
   if (!farmId || !buyerId || items.length === 0) return { error: 'invalid_input', message: 'A farm, a buyer and at least one item are required.' };
 
   // Only the buyer themself, or the farm entering an order for its buyer, may create it.
-  const me = await parties(ctx);
-  if (me.buyerId !== buyerId && me.farmId !== farmId) return { error: 'not_allowed', message: 'You can only place orders for your own account.' };
+  if (me.buyerId !== buyerId && me.farmId !== farmId) {
+    return {
+      error: 'not_allowed',
+      message: me.buyerId
+        ? `Orders from this phone go to its own buyer account (market_id ${me.buyerId}). Retry with that market_id.`
+        : 'This phone has no buyer account, so it cannot place an order for that buyer. Sign up as a buyer first.',
+    };
+  }
 
   const [farmDoc, buyerDoc] = await Promise.all([db.collection('farms').doc(farmId).get(), db.collection('markets').doc(buyerId).get()]);
   const farm = farmDoc.data();
